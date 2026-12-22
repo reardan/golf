@@ -70,9 +70,16 @@ byte-identical fixpoint.** The chain is:
 ../SEEDS  --pins------>  v1c      # the frozen minimal compiler, a release binary
 v1c       --compiles-->  seed     # self/seed.golf,  compiler logic in v1 GOLF
 seed      --compiles-->  golf2    # self/golf2.golf, compiler logic in v2 GOLF
-golf2     --compiles-->  golf2'   # same source — require golf2 == golf2'
+golf2     --compiles-->  golf2'   # same source, now optimized (W19)
+golf2'    --compiles-->  golf2''  # require golf2' == golf2''
 golf2'    --compiles-->  your v2 programs
 ```
+
+W19 added one rung. golf2 optimizes the code it emits (see "The record",
+W19) and the seed does not, so the seed-built golf2 is the *unoptimized* build
+of an optimizing compiler: golf2' differs from it, and the fixpoint is
+golf2' == golf2''. `golf2 -n` (the optimizer off) emits exactly the seed's
+bytes, which is what keeps the seed honest.
 
 **Since M-SELF the compiler's logic is written in v2 GOLF.** The source a human
 edits is `self/golf2.golfj` — named variables (`→x` / `←x`), one op per line,
@@ -145,9 +152,9 @@ against the thing it describes, so none of it can go stale quietly.
 | operator atoms in `mkblob2.ATOMS` | **41** |
 | the template blob itself | **1847** bytes |
 | the generated bootstrap seed (`self/seed.golf`) | **6292** bytes |
-| the generated v2 compiler (`self/golf2.golf`) | **19389** bytes |
-| assertions in the run2 suite | **1044** |
-| assertions in the selfcheck suite | **70** |
+| the generated v2 compiler (`self/golf2.golf`) | **24713** bytes |
+| assertions in the run2 suite | **1055** |
+| assertions in the selfcheck suite | **71** |
 | assertions in the gtools differential suite | **57** |
 | the capstone, in op bytes | **46** |
 | the legacy capstone, in op bytes | **54** |
@@ -590,6 +597,23 @@ the golf2 fixpoint included. In order:
   and `X` lost their special cases. Cost (measured before W10-B/C merged): `golf2`'s
   binary −74 bytes (11841 → 11767), `seed`'s −97 (8722 → 8625); `golf2.golf`
   −37, `seed.golf` −19.
+- **W19 — the optimizer, instead of more machine code.** W18 had bought its
+  speed with hand-written assembly in the prelude. W19 gets it from the
+  compiler: golf2 and `boot/golfref.py` (byte for byte) defer every push of a
+  value they can name (a constant, a local, a variable, a result a template
+  left in `rax`), up to four, and feed them to the next template's pops as
+  register moves; a constant before `﹢ ﹣ $ | =` or a shift becomes an
+  immediate, and two deferred operands of a binop meet as `op rax,rcx`. Any
+  label, call, branch target or other template writes them out first, so
+  control flow still sees the stack in memory. It is a single-pass emitter
+  change (no IR), so the seed needed none: `golf2 -n` emits the old bytes,
+  the selfcheck compares the seed with that, and the ladder grew the
+  golf2' == golf2'' rung. Every native routine got a Golf twin `‹_gX›`;
+  timed with the optimizer, each twin alone still cost the 21 slow
+  benchmarks 4–24%, so nineteen stay in machine code (`mknative.ASM_KEPT`),
+  marked not preferred, and `A` lost its machine-code fast path.
+  `mknative.py --golf` builds a prelude with none. Numbers:
+  `bench/leetcode/README.md`, W19.
 
 ## W11 decisions
 
@@ -694,7 +718,7 @@ allocations they need are in [`REGISTRY.md`](REGISTRY.md) §1.3, §2 and §3.1.
 ## Invariants we do not break
 
 - `test/run2.sh` stays green, **including the golf2 self-hosting fixpoint**
-  (`golf2 == golf2'`), at every commit.
+  (`golf2' == golf2''` since W19), at every commit.
 - The frozen v1 substrate is never touched: `data/v1.hex` (v1's templates and
   ELF header) and the `v1c` binary `../SEEDS` pins are ground truth, and the
   tree they came from is frozen on the `minimal` branch.
@@ -704,7 +728,11 @@ allocations they need are in [`REGISTRY.md`](REGISTRY.md) §1.3, §2 and §3.1.
   `test/selfcheck.sh` fails if what is committed is not what it emits.
 - A change to the compiler's logic goes in `self/golf2.golfj` **and** in
   `tools/mkblob2.py`'s v1-GOLF seed, or `test/selfcheck.sh`'s byte-for-byte
-  `seed == golf2` comparison catches the drift.
+  `seed == golf2 -n` comparison catches the drift. The W19 optimizer is the
+  exception: it lives in golf2 and `boot/golfref.py` only, off under `-n`.
+- Speed comes from the compiler and from Golf, not from machine code (W19).
+  `lib/native.asm` is kept but not preferred: every routine has a Golf twin,
+  and `tools/mknative.py` emits machine code only for those in `ASM_KEPT`.
 - Every new "dumb" op is an `A` row in `data/ops.tsv` and a `tpl` in
   `data/templates.txt` (and mirrored in `boot/golfref.py`, which reads the same
   tables through `mkblob2`), so the reference oracle and the self-hosted

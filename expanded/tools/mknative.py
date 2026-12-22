@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""mknative.py -- assemble lib/native.asm into the prelude's NATIVE block.
+r"""mknative.py -- assemble lib/native.asm into the prelude's NATIVE block.
+
+NOT PREFERRED (W19).  Hand-written machine code is the last resort for prelude
+speed, not the first: the optimizing compiler (self/golf2.golfj, "The
+optimizer") is how Golf code gets fast, and every routine below has a Golf
+twin ‹_gX› in the prelude's GOLF KERNELS section with the same stack effect.
+This tool emits machine code only for the routines in ASM_KEPT, the ones whose
+Golf twin is still clearly slower (measured in bench/leetcode/README.md, W19);
+every other ‹_nX› is written as an alias `:‹_nX›‹_gX›;`.  New fast paths
+should be written in Golf; add one here only with a measurement that shows the
+Golf form cannot get close.
 
 The prelude may embed machine code as raw blobs (`N bytes`, which push their
 address) and run it with ⍎ (pop rax; call rax).  lib/native.asm holds every
@@ -22,6 +32,9 @@ uses only rax rcx rdx rsi rdi rbp rsp, so r8-r15 and rbx are free.
 
   python3 tools/mknative.py          rewrite the block
   python3 tools/mknative.py --check  exit 1 if the block is stale (needs nasm)
+  python3 tools/mknative.py --golf   every routine an alias: no machine code
+  python3 tools/mknative.py --asm    every routine machine code (to compare)
+  ... --out FILE                     write the whole prelude to FILE instead
 """
 import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +49,16 @@ END = "# === END NATIVE ===\n"
 BAD = set(range(0xF0, 0x100)) | {0x23, 0x8E, 0x0D, 0x5C, 0xB4, 0xB5}
 INV = {v: k for k, v in c.GLYPH2BYTE.items()}
 
+# W19: the routines still emitted as machine code (see the docstring).  With
+# the optimizer on, each Golf twin alone added 4% to 24% to the 21 slow
+# benchmarks (bench/leetcode/README.md, W19), so these stay; ‹_nA›'s twin hands
+# every request to A's own Golf body, which timed the same, so A has no
+# machine code any more.
+ASM_KEPT = {"‹_ncp›", "‹_nscan›", "‹_nelt›", "‹_nhash›", "‹_nword›", "‹_nnl›",
+            "‹_nwid›", "‹_nints›", "‹_nwalk›", "‹_nsweep›", "‹_nmm›", "‹_npass›",
+            "‹_ngat›", "‹_nwhere›", "‹_nmax›", "‹_nmin›", "‹_nmap1›", "‹_npre›",
+            "‹_ndiff›"}
+
 
 def text(bs):
     out = []
@@ -48,11 +71,21 @@ def text(bs):
     return s
 
 
-def build():
+def golf_twin(name):
+    """‹_nX› -> ‹_gX›, the Golf kernel with the same stack effect."""
+    assert name.startswith("‹_n"), name
+    return "‹_g" + name[3:]
+
+
+def build(keep=None):
+    keep = ASM_KEPT if keep is None else keep
     src = open(ASM).read()
     parts = re.split(r"^;; @word (‹[^›]+›)[^\n]*\n", src, flags=re.M)
     head, defs = parts[0], []
     for name, body in zip(parts[1::2], parts[2::2]):
+        if name not in keep:
+            defs.append(f":{name}{golf_twin(name)};\n")
+            continue
         with tempfile.TemporaryDirectory() as t:
             a, o = os.path.join(t, "a.asm"), os.path.join(t, "a.bin")
             open(a, "w").write("BITS 64\n" + head + body)
@@ -65,8 +98,17 @@ def build():
     return BEGIN + "".join(defs) + END
 
 
+def names():
+    return re.findall(r"^;; @word (‹[^›]+›)", open(ASM).read(), flags=re.M)
+
+
 def main():
-    new = build()
+    keep = None
+    if "--golf" in sys.argv:
+        keep = set()
+    elif "--asm" in sys.argv:
+        keep = set(names())
+    new = build(keep)
     pre = open(PRE, encoding="utf-8", newline="").read()
     i, j = pre.index(BEGIN), pre.index(END) + len(END)
     if "--check" in sys.argv:
@@ -74,7 +116,10 @@ def main():
             sys.exit("mknative: the NATIVE block is stale: python3 tools/mknative.py")
         print("mknative: NATIVE block up to date")
         return
-    open(PRE, "w", encoding="utf-8", newline="").write(pre[:i] + new + pre[j:])
+    out = PRE
+    if "--out" in sys.argv:
+        out = sys.argv[sys.argv.index("--out") + 1]
+    open(out, "w", encoding="utf-8", newline="").write(pre[:i] + new + pre[j:])
 
 
 if __name__ == "__main__":

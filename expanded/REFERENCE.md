@@ -1746,6 +1746,37 @@ free. The words that now run natively:
 | `A` (classes up to 256 cells) | `‹_nA›` pops the free list or bumps; a collection, a big block or a `brk` falls through to the Golf body |
 | the collector's walk, scan and sweep | `‹_nwalk›` `‹_nscan›` `‹_nsweep›` |
 
+**Machine code is not the preferred way to make Golf fast (W19).** The
+routines above stay, but every one now has a Golf twin `‹_gX›` with the same
+stack effect, in the prelude's `GOLF KERNELS` section, and `tools/mknative.py`
+emits machine code only for the routines in its `ASM_KEPT` list: the ones
+whose Golf twin, compiled by the optimizer below, is still clearly slower.
+Every other `‹_nX›` is written as `:‹_nX›‹_gX›;` (since W19 that is `‹_nA›`:
+`A`'s own Golf body is as fast as its machine-code fast path was).
+`python3 tools/mknative.py --golf` writes a prelude with no machine code at
+all; `--asm` one with every routine in machine code. A new fast path should
+be written in Golf; a routine joins `ASM_KEPT` only with a measurement.
+
+### The optimizer (W19)
+
+`golf2` (and `boot/golfref.py`, byte for byte) caches the top of the data
+stack while it compiles. A push of a value the compiler can name — a
+constant, a local (`⇐x` or a bare local), a variable (`←x`), or the result a
+template just left in `rax` — is not emitted at once. Up to four such pushes
+wait, and the next template that starts by popping takes them straight into
+the registers it pops into. So `5→x` is `mov rax,5; mov [x],rax`, and
+`⇐a3≪1﹢⇒a` is `mov rax,[rbp]; shl rax,3; add rax,1; mov [rbp],rax`, with no
+push or pop at all. A constant before `﹢ ﹣ $ | =` or a shift (`≪ ≫ >`)
+becomes an immediate operand. Anything else (a call, a label, a branch
+target, any other template) writes the waiting pushes out first, so control
+flow and every word always find the whole stack in memory, as before.
+
+Nothing changes but the code: a program computes the same thing, only
+faster (the 21 slow benchmarks: `bench/leetcode/README.md`, W19). `golf2 -n`
+(and `golfref.py -n`) turns the optimizer off and emits exactly the pre-W19
+bytes; that is what the bootstrap seed emits, and what `test/selfcheck.sh`
+compares it with. `tools/golfc` always optimizes.
+
 ### Atoms as the function: fast paths (W13-G)
 
 When the function given to `€ ⌿ ⇤ ⍁ ⍀ ⍸ ⊞` is one of these atoms, the word

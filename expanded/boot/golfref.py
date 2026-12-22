@@ -86,8 +86,30 @@ VARSTRIDE = 8                 # M3W: 8 bytes per name (it was 4, and truncated)
 
 
 # --------------------------------------------------------------------- compile
+# W19: the stack-caching emitter (see "The optimizer" in self/golf2.golfj,
+# which this mirrors byte for byte).  OPT is off for `golfref.py -n`.
+OPT = True
+PUSH_RAX_KEYS = mkblob2.PUSH_RAX_KEYS
+DUP_KEY = ord('"')
+COND = bytes([0x58, 0x48, 0x85, 0xC0, 0x0F])     # blob record 2
+DCAP = 4                                         # deferred pushes held at most
+
+
+class _Out(bytearray):
+    """The output buffer.  Every len() the compiler takes is a position it may
+    record (a label, a patch site), so the optimizer's deferred pushes are
+    written out first: control flow that lands there finds the whole data
+    stack in memory, as every template expects."""
+    hook = None
+
+    def __len__(self):
+        if self.hook:
+            self.hook()
+        return bytearray.__len__(self)
+
+
 def compile_bytes(src: bytes) -> bytes:
-    out = bytearray(v1.HEADER)
+    out = _Out(v1.HEADER)
     # M-MEM: v2 binaries shrink p_memsz and seed rbp below the smaller BSS.
     # Both values come from mkblob2 so the oracle and golf2 cannot drift.
     out[mkblob2.MEMSZ_OFF:mkblob2.MEMSZ_OFF + 8] = mkblob2.MEMSZ.to_bytes(8, "little")
@@ -120,8 +142,161 @@ def compile_bytes(src: bytes) -> bytes:
     pending_at = {}     # W11-3B: name -> where() of its first forward use
     i, n = 0, len(src)
 
+    # --- W19: the optimizer -------------------------------------------------
+    # D holds up to three deferred pushes, bottom first: ("rax",) the value in
+    # rax, ("imm", 4 bytes) a constant, ("loc", d) the local at [rbp+d],
+    # ("mem", 4 bytes) the cell at an absolute address.  A template that pops
+    # takes them into registers instead; anything else writes them out first.
+    D = []
+    POPREG = {0x58: 0, 0x59: 1, 0x5A: 2, 0x5E: 6, 0x5F: 7}
+    BIN = {0x01: 0, 0x09: 1, 0x21: 4, 0x29: 5, 0x31: 6}   # add or and sub xor [rsp],rax
+    SHIFT = {0x24: 4, 0x2C: 5, 0x3C: 7}                  # shl shr sar [rsp],cl
+
+    def raw(bs):
+        bytearray.extend(out, bs)
+
+    def push_item(it):
+        k = it[0]
+        if k == "rax":
+            raw(b"\x50")                                     # push rax
+        elif k == "imm":
+            raw(b"\x68" + it[1])                             # push imm32
+        elif k == "loc":
+            raw(bytes([0xFF, 0x75, it[1]]))                  # push [rbp+d]
+        else:
+            raw(b"\xFF\x34\x25" + it[1])                     # push [abs]
+
+    def load(it, r):
+        k = it[0]
+        if k == "rax":
+            if r:
+                raw(bytes([0x48, 0x89, 0xC0 | r]))           # mov r, rax
+        elif k == "imm":
+            raw(bytes([0x48, 0xC7, 0xC0 | r]) + it[1])       # mov r, simm32
+        elif k == "loc":
+            raw(bytes([0x48, 0x8B, 0x45 | r << 3, it[1]]))   # mov r, [rbp+d]
+        else:
+            raw(bytes([0x48, 0x8B, 0x04 | r << 3, 0x25]) + it[1])  # mov r, [abs]
+
+    def flush():
+        for it in D:
+            push_item(it)
+        D.clear()
+
+    if OPT:
+        out.hook = flush
+
+    def defer(it):
+        if not OPT:                                  # the pre-W19 bytes
+            if it[0] == "loc":
+                raw(bytes([0x48, 0x8B, 0x45, it[1], 0x50]))
+            elif it[0] == "mem":
+                raw(b"\x48\x8B\x04\x25" + it[1] + b"\x50")
+            else:
+                push_item(it)
+            return
+        if len(D) == DCAP:
+            push_item(D.pop(0))
+        D.append(it)
+
+    def spill_rax(n):
+        """Free rax for the top items: when one of D's lowest n items is in
+        rax, push the bottom items up to and including it (the lowest ones are
+        the only ones that may go to memory first)."""
+        k = max([j for j in range(n) if D[j][0] == "rax"], default=-1)
+        for it in D[:k + 1]:
+            push_item(it)
+        del D[:k + 1]
+
+    def under_to_rax():
+        """Make D[-2] the ("rax",) item, loading it; a deeper item in rax (a
+        dup's copy, or an earlier result) is pushed out first."""
+        spill_rax(len(D) - 2)
+        if D[-2][0] != "rax":
+            load(D[-2], 0)
+            D[-2] = ("rax",)
+        return True
+
     def emit(bs):
-        out.extend(bs)
+        flush()
+        raw(bs)
+
+    def emit_t(bs, key=None):
+        """Emit template bytes through the optimizer."""
+        bs = bytes(bs)
+        if not OPT:
+            raw(bs)
+            return
+        if key == DUP_KEY:                           # " : one more of the top
+            if D:
+                defer(D[-1])
+            else:
+                raw(b"\x48\x8B\x04\x24")                 # mov rax, [rsp]
+                D.append(("rax",))
+            return
+        binop = len(bs) >= 5 and bs[0] == 0x58 and bs[1] == 0x48 and bs[2] in BIN and bs[3:5] == b"\x04\x24"
+        if D and D[-1][0] == "imm":
+            imm = D[-1][1]
+            v = int.from_bytes(imm, "little", signed=True)
+            shift = (len(bs) >= 5 and bs[0] == 0x59 and bs[1:3] == b"\x48\xD3"
+                     and bs[3] in SHIFT and bs[4] == 0x24 and 0 <= v < 64)
+            if binop or shift:
+                k = BIN[bs[2]] if binop else SHIFT[bs[3]]
+                reg = len(D) >= 2 and under_to_rax()
+                D.pop()
+                if not reg:
+                    flush()
+                if binop and reg:
+                    raw(bytes([0x48, 0x81, 0xC0 | k << 3]) + imm)       # op rax, imm
+                elif binop:
+                    raw(bytes([0x48, 0x81, 0x04 | k << 3, 0x24]) + imm)  # op [rsp], imm
+                elif reg:
+                    raw(bytes([0x48, 0xC1, 0xE0 | (k - 4) << 3, v]))   # sh rax, v
+                else:
+                    raw(bytes([0x48, 0xC1, 0x04 | k << 3, 0x24, v]))   # sh [rsp], v
+                bs = bs[5:]
+                if not bs:
+                    return
+                binop = False
+        if binop and len(D) >= 2 and D[-1][0] != "rax" and under_to_rax():
+            load(D.pop(), 1)
+            raw(bytes([0x48, bs[2], 0xC8]))                          # op rax, rcx
+            bs = bs[5:]
+            if not bs:
+                return
+        elif binop and len(D) >= 2 and D[-1][0] == "rax" and D[-2][0] != "rax":
+            spill_rax(len(D) - 2)
+            raw(b"\x48\x89\xC1")                                     # mov rcx, rax
+            D.pop()
+            load(D[-1], 0)
+            D[-1] = ("rax",)
+            raw(bytes([0x48, bs[2], 0xC8]))                          # op rax, rcx
+            bs = bs[5:]
+            if not bs:
+                return
+        n = 0
+        while n < len(bs) and n < len(D) and bs[n] in POPREG:
+            n += 1
+        if n:
+            took = [(D[-1 - j], POPREG[bs[j]]) for j in range(n)]
+            del D[len(D) - n:]
+            if any(r == 0 and it[0] != "rax" for it, r in took):
+                spill_rax(len(D))
+            for it, r in took:
+                if it[0] == "rax":
+                    load(it, r)
+            for it, r in took:
+                if it[0] != "rax":
+                    load(it, r)
+            bs = bs[n:]
+            if not bs:
+                return
+        flush()
+        if key in PUSH_RAX_KEYS and bs[-1:] == b"\x50":
+            raw(bs[:-1])
+            D.append(("rax",))
+            return
+        raw(bs)
 
     def where(at):
         """W11-3B: golf2's ‹where› — ` at [path ]line N` for source offset `at`,
@@ -154,7 +329,7 @@ def compile_bytes(src: bytes) -> bytes:
         # the encoding is unchanged, so small literals still compile identically.
         v &= 0xFFFFFFFFFFFFFFFF        # the compiler's accumulator is a register
         if v < 0x80000000:
-            emit([0x68]); emit(v.to_bytes(4, "little"))      # push imm32
+            defer(("imm", v.to_bytes(4, "little")))          # push imm32 (W19: deferred)
         else:
             emit([0x48, 0xB8]); emit(v.to_bytes(8, "little"))  # mov rax, imm64
             emit([0x50])                                       # push rax
@@ -203,7 +378,7 @@ def compile_bytes(src: bytes) -> bytes:
         emit([0xE9]); patch = len(out); emit(b"\0\0\0\0")
         thunk = len(out)
         emit(v1.PROLOGUE)
-        emit(TEMPLATES[chr(name)])
+        emit_t(TEMPLATES[chr(name)], name)
         emit(v1.EPILOGUE)
         patch32(patch, len(out))                     # land on the push below
         emit([0x68]); emit_u32(BASE + thunk)
@@ -270,7 +445,7 @@ def compile_bytes(src: bytes) -> bytes:
     def call_or_template(b):
         """Compile one ordinary token: its template, or a call to that word."""
         if b < 256 and chr(b) in TEMPLATES:
-            emit(TEMPLATES[chr(b)])
+            emit_t(TEMPLATES[chr(b)], b)
             return
         if b not in dict_:                           # not defined yet: a forward
             forward(0xE8, b)                         # call (M2; one-byte names
@@ -477,7 +652,7 @@ def compile_bytes(src: bytes) -> bytes:
             emit(TEMPLATES['^'])                     # can release a ⊡ frame.
             continue
         if ch == '[':                                # if (execute when TOS==0)
-            emit([0x58, 0x48, 0x85, 0xC0, 0x0F, 0x85]); patch = len(out); emit(b"\0\0\0\0")
+            emit_t(COND); emit([0x85]); patch = len(out); emit(b"\0\0\0\0")
             stack.append(('if', patch))
             continue
         if ch == ']':                                # end if (or its else)
@@ -498,7 +673,7 @@ def compile_bytes(src: bytes) -> bytes:
                 continue
             kind, target = top_
             assert kind == 'loop', "} without {"
-            emit([0x58, 0x48, 0x85, 0xC0, 0x0F, 0x84]); site = len(out); emit(b"\0\0\0\0")
+            emit_t(COND); emit([0x84]); site = len(out); emit(b"\0\0\0\0")
             patch32(site, target)                    # negative rel32
             continue
         if ch == '`':                                # raw blob escape
@@ -536,12 +711,11 @@ def compile_bytes(src: bytes) -> bytes:
             emit([0x68]); emit_u32(BASE + lenoff)
             continue
         if c == SET_BYTE:                            # →x : pop rax; mov [x],rax
-            emit([0x58, 0x48, 0x89, 0x04, 0x25])
+            emit_t([0x58, 0x48, 0x89, 0x04, 0x25])
             emit_u32(VARBANK + VARSTRIDE * take_name())
             continue
         if c == GET_BYTE:                            # ←x : mov rax,[x]; push rax
-            emit([0x48, 0x8B, 0x04, 0x25])
-            emit_u32(VARBANK + VARSTRIDE * take_name()); emit([0x50])
+            defer(("mem", (VARBANK + VARSTRIDE * take_name()).to_bytes(4, "little")))
             continue
 
         if c == FRAME_BYTE:                          # ⊡name … ; : with locals
@@ -576,9 +750,9 @@ def compile_bytes(src: bytes) -> bytes:
                     flocals.append(name)
                 slot = flocals.index(name)
             if c == LSET_BYTE:                       # pop rax; mov [rbp+d],rax
-                emit([0x58, 0x48, 0x89, 0x45, 8 * slot])
+                emit_t([0x58, 0x48, 0x89, 0x45, 8 * slot])
             else:                                    # mov rax,[rbp+d]; push rax
-                emit([0x48, 0x8B, 0x45, 8 * slot, 0x50])
+                defer(("loc", 8 * slot))
             continue
 
         if c in (VINC_BYTE, VDEC_BYTE):              # W12-Z2: ⇡x / ⇣x, in memory
@@ -616,7 +790,7 @@ def compile_bytes(src: bytes) -> bytes:
                 stack.append(('else', site))
             elif kind == 'loop':                     # {c⋄body}: leave unless c==0
                 _, target = stack.pop()
-                emit([0x58, 0x48, 0x85, 0xC0, 0x0F, 0x85]); site = len(out); emit(b"\0\0\0\0")
+                emit_t(COND); emit([0x85]); site = len(out); emit(b"\0\0\0\0")
                 stack.append(('while', target, site))
             elif kind in ('else', 'while'):
                 die("⋄ twice in one block".encode())
@@ -684,7 +858,7 @@ def compile_bytes(src: bytes) -> bytes:
             if S1_AUDIT:
                 sys.stderr.buffer.write(b"S1 " + str(i).encode() + b": S4 "
                     + src[max(0, i - 30):i].replace(b"\n", b"\\n") + b"\n")
-            emit([0x48, 0x8B, 0x45, 8 * flocals.index(c), 0x50])
+            defer(("loc", 8 * flocals.index(c)))
             continue
         # W13-A S1: a call token immediately followed by an adverb is quoted.
         # The next byte is only looked at, never taken; an include's end is a
@@ -735,6 +909,7 @@ def compile_bytes(src: bytes) -> bytes:
         if mkblob2.LONG_BASE + k in pending:
             undefined("‹".encode() + name + "›".encode(), mkblob2.LONG_BASE + k)
     emit(mkblob2.AUTOEXIT2)                          # W11-1C: flush hook, exit(0)
+    flush()
     if len(out) > CAP:                               # W11-1E: golf2's diagnostic
         sys.stderr.write("GOLF: program too large\n")
         raise SystemExit(2)
@@ -745,6 +920,9 @@ def compile_bytes(src: bytes) -> bytes:
 
 
 def main():
+    global OPT
+    if "-n" in sys.argv[1:]:
+        OPT = False
     sys.stdout.buffer.write(compile_bytes(sys.stdin.buffer.read()))
 
 

@@ -210,7 +210,8 @@ SPLICE
   cmp -s "$TMP/g2.golf" self/golf2.golf \
     && ok "gencode + the blob splice reproduces self/golf2.golf byte for byte" \
     || no "gencode + the blob splice differs from self/golf2.golf"
-  build/golf2 < "$TMP/g2.golf" > "$TMP/g2" 2>/dev/null && chmod +x "$TMP/g2"
+  # (W19: build/golf2 is the seed's build, unoptimized; -n emits those bytes.)
+  build/golf2 -n < "$TMP/g2.golf" > "$TMP/g2" 2>/dev/null && chmod +x "$TMP/g2"
   cmp -s "$TMP/g2" build/golf2 \
     && ok "a GOLF-encoded compiler source still reaches the fixpoint" \
     || no "the GOLF-encoded self/golf2.golf does not rebuild golf2"
@@ -488,8 +489,10 @@ if build gtools/mkblob.golfj  pmkblob  \
   "$SEED"      < self/seed.golf  > "$TMP/pseed"  2>/dev/null; chmod +x "$TMP/pseed"
   "$TMP/pseed" < "$TMP/p.golf2"  > "$TMP/pg2"    2>/dev/null; chmod +x "$TMP/pg2"
   "$TMP/pg2"   < "$TMP/p.golf2"  > "$TMP/pg2p"   2>/dev/null; chmod +x "$TMP/pg2p"
-  cmp -s "$TMP/pg2" "$TMP/pg2p" \
-    && ok "fixpoint on the GOLF-generated source: golf2 == golf2'" \
+  "$TMP/pg2p"  < "$TMP/p.golf2"  > "$TMP/pg2pp"  2>/dev/null
+  "$TMP/pg2" -n < "$TMP/p.golf2" > "$TMP/pg2n"   2>/dev/null
+  cmp -s "$TMP/pg2p" "$TMP/pg2pp" && cmp -s "$TMP/pg2" "$TMP/pg2n" \
+    && ok "fixpoint on the GOLF-generated source: golf2' == golf2'' (and golf2 -n == golf2)" \
     || no "the GOLF-generated compiler source does not reach the fixpoint"
 
   # ...and it is a working compiler, not just a stable one.
@@ -592,9 +595,10 @@ PY
   ensure_seed v1c || { no "v1c unavailable"; exit 1; }
   "$SEED"        < "$TMP/tl.g.seed"  > "$TMP/tl.seed" 2>/dev/null; chmod +x "$TMP/tl.seed"
   "$TMP/tl.seed" < "$TMP/tl.g.golf2" > "$TMP/tl.g2"   2>/dev/null; chmod +x "$TMP/tl.g2"
-  "$TMP/tl.g2"   < "$TMP/tl.g.golf2" > "$TMP/tl.g2p"  2>/dev/null
-  { [ -s "$TMP/tl.g2" ] && cmp -s "$TMP/tl.g2" "$TMP/tl.g2p" && cmp -s "$TMP/tl.g2" build/golf2; } \
-    && ok "v1c -> gtables seed -> gtables golf2 reaches golf2 == golf2' == build/golf2" \
+  "$TMP/tl.g2"   < "$TMP/tl.g.golf2" > "$TMP/tl.g2p"  2>/dev/null; chmod +x "$TMP/tl.g2p"
+  "$TMP/tl.g2p"  < "$TMP/tl.g.golf2" > "$TMP/tl.g2pp" 2>/dev/null
+  { [ -s "$TMP/tl.g2" ] && cmp -s "$TMP/tl.g2p" "$TMP/tl.g2pp" && cmp -s "$TMP/tl.g2" build/golf2; } \
+    && ok "v1c -> gtables seed -> gtables golf2 reaches golf2' == golf2'' (W19), golf2 == build/golf2" \
     || no "the gtables-generated sources do not reach the fixpoint"
   printf '%s' '5R\ref\sqrMSNE' | python3 tools/codepage.py encode > "$TMP/tl.prog.gb"
   cat <(python3 tools/codepage.py encode < lib/prelude.golfj) "$TMP/tl.prog.gb" \

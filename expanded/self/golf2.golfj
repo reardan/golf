@@ -172,6 +172,14 @@
 # none); ‹lsite› ‹stubA› ‹stubB› ‹nx› only inside `;` (‹linkstubs›) and, for
 # ‹lsite›, inside ‹inref› (① ②), both idle between tokens.
 #
+# W19 (the optimizer) adds two for the whole compile, ‹nd› (how many pushes
+# are deferred) and ‹opt› (0 under `-n`), plus scratch that lives only inside
+# one call of its words: ‹ok› ‹ov› ‹oit› ‹or› ‹oi› ‹ob› ‹on› ‹okey› ‹obk› ‹osk›
+# ‹ov2› ‹oreg› ‹ox› ‹ocnt› ‹otop› ‹ofr› ‹oj› ‹oidx› ‹oa› ‹okb› ‹ospn› ‹ospk›
+# ‹ospi› ‹ospd›.  Its tables are compiler-only memory at 0x411000 (the
+# deferred items), 0x411100 (the push-rax keys) and 0x411200 (→ and ⇒'s
+# staged bytes), in v1's old output buffer (../REGISTRY.md §3).
+#
 # No two of these are ever live at the same time in different roles; the notes
 # above are the whole allocation.  Word names and variable names are separate
 # namespaces (dictionary vs bank), but none is reused across the two here.
@@ -180,7 +188,10 @@
 # same five in its own scratch at m32..m48 (../REGISTRY.md §3).
 #
 # Words, in definition-before-use order: B Y Z U ‹read› ‹say› ‹put› ‹digits›
-# ‹hexits› ‹where› ‹toolarge› a o L w W k c C f E V ‹showname› ‹die› ‹badname›
+# ‹hexits› ‹where› ‹toolarge› a ‹ro› ‹rw› ‹rc› ‹dk› ‹pushit› ‹oload› ‹oflush› ‹here›
+# ‹odrop0› ‹ospill› ‹odefer› ‹ounder› ‹obinop› ‹oshop› ‹onext5› ‹oimm› ‹orcx› ‹opr›
+# ‹ocount› ‹opops› ‹odup› ‹oemit› ‹pushkeys› (W19, the optimizer) o L w W k c C f E
+# ‹otpl› ‹ocond› V ‹showname› ‹die› ‹badname›
 # ‹same› ‹fresh› ‹legal› ‹intern› ‹readname› ‹getname› ‹digraph› ‹hexit› ‹forward› ‹resolve›
 # ‹undefined› ‹symbols› e D ‹badinclude› ‹vendor› ‹import› ‹unnest› ‹inbyte›
 # g h X ‹badlocal› ‹slot› ‹badrecord› ‹recbyte› ‹recname› ‹recdef›
@@ -387,20 +398,976 @@ _
 ]
 ;
 
-:o          # o : emit one byte                                    [ b -> ]
-←p          # a 32-bit store of a byte value writes three zeros past the cursor;
-!           # the buffer is zero-filled and the next emit overwrites them, so
-1a          # only one byte is ever claimed
+# ---------------------------------------------------------------------------
+# The optimizer (W19): stack caching at emit time.
+#
+# Every template keeps the data stack in memory: a push writes [rsp], the next
+# op's pop reads it straight back.  So instead of emitting a push of a value the
+# compiler can name — a constant, a local, a variable, or whatever a template
+# just computed in rax — it DEFERS it: D holds up to three such pushes, bottom
+# first.  The next template that starts by popping takes them into the very
+# registers it pops into (a mov, or nothing at all), and an `op [rsp],rax`
+# after a deferred constant becomes `op rax,imm`.  Anything else writes D out
+# first (‹oflush›): o and w, and every read of the cursor (‹here›), so a label,
+# a patch site or a call finds the whole stack in memory, as before.
+#
+# D's item i is two 4-byte cells at 0x411000 + 16*i (‹dk›): its kind, then its
+# value.  Kinds: 1 the value is in rax, 2 a constant (its 32 bits, which a
+# push imm32 sign-extends), 3 the local at [rbp+value], 4 the 8-byte cell at
+# the absolute address value.  ‹nd› is how many there are.  A template whose
+# key byte has a 1 in the table at 0x411100 (‹pushkeys›) ends in a real
+# `push rax` and contains no call: that push is dropped and the result is
+# deferred as kind 1.  0x411200 stages the bytes of → and ⇒.  All three are
+# in the old output buffer's range, free in the compiler's process
+# (../REGISTRY.md §3).  boot/golfref.py mirrors this byte for byte, and
+# `golf2 -n` (‹opt› = 0) turns all of it off: the pre-W19 bytes exactly, which
+# is what the seed emits and what test/selfcheck.sh compares it with.
+# ---------------------------------------------------------------------------
+
+:‹ro›         # ‹ro› : emit one byte, D untouched                    [ b -> ]
+←p
+!
+1a
 ;
+
+:‹rw›         # ‹rw› : emit a dword, D untouched                     [ v -> ]
+←p
+!
+4a
+;
+
+:‹rc›         # ‹rc› : copy n bytes, D untouched               [ addr n -> ]
+"
+[             # n = 0: nothing
+_
+_
+^
+]
+→m
+→d
+{
+←d
+?
+‹ro›
+←d
+1+
+→d
+←m
+1-
+→m
+←m
+1<
+}
+;
+
+:‹dk›         # ‹dk› : the address of D's item i (its kind; +8 its value) [ i -> a ]
+16﹡
+4263936﹢
+;
+
+:‹pushit›     # ‹pushit› : write item i out as a push                [ i -> ]
+‹dk›
+→‹oit›
+←‹oit›
+@
+1-
+[             # rax: 50                 push rax
+80‹ro›
+^
+]
+←‹oit›
+@
+2-
+[             # a constant: 68 imm32    push imm32
+104‹ro›
+←‹oit›
+8﹢
+@
+‹rw›
+^
+]
+255‹ro›
+←‹oit›
+@
+3-
+[             # a local: FF 75 d        push qword [rbp+d]
+117‹ro›
+←‹oit›
+8﹢
+@
+‹ro›
+^
+]
+52‹ro›        # a cell: FF 34 25 a32    push qword [a32]
+37‹ro›
+←‹oit›
+8﹢
+@
+‹rw›
+;
+
+:‹oload›      # ‹oload› : load item i into register r (0 rax, 1 rcx, ...) [ i r -> ]
+→‹or›
+‹dk›
+→‹oit›
+←‹oit›
+@
+1-
+[             # rax: 48 89 C0+r         mov r, rax (nothing for rax itself)
+←‹or›
+[
+^
+]
+72‹ro›
+137‹ro›
+←‹or›
+192﹢
+‹ro›
+^
+]
+72‹ro›
+←‹oit›
+@
+2-
+[             # a constant: 48 C7 C0+r imm32   mov r, simm32
+199‹ro›
+←‹or›
+192﹢
+‹ro›
+←‹oit›
+8﹢
+@
+‹rw›
+^
+]
+139‹ro›
+←‹oit›
+@
+3-
+[             # a local: 48 8B 45+8r d   mov r, [rbp+d]
+←‹or›
+8﹡
+69﹢
+‹ro›
+←‹oit›
+8﹢
+@
+‹ro›
+^
+]
+←‹or›         # a cell: 48 8B 04+8r 25 a32   mov r, [a32]
+8﹡
+4﹢
+‹ro›
+37‹ro›
+←‹oit›
+8﹢
+@
+‹rw›
+;
+
+:‹oflush›     # ‹oflush› : write every deferred push out, bottom first [ -> ]
+←‹nd›
+[
+^
+]
+0→‹oi›
+{
+←‹oi›
+‹pushit›
+←‹oi›
+1﹢
+"
+→‹oi›
+←‹nd›
+﹤
+1+            # loop while i < nd
+}
+0→‹nd›
+;
+
+:‹here›       # ‹here› : the cursor, with D written out first      [ -> p ]
+‹oflush›
+←p
+;
+
+:‹odrop0›     # ‹odrop0› : drop D's bottom item, moving the others down [ -> ]
+1‹dk›
+@
+0‹dk›
+!
+1‹dk›
+8﹢
+@
+0‹dk›
+8﹢
+!
+2‹dk›
+@
+1‹dk›
+!
+2‹dk›
+8﹢
+@
+1‹dk›
+8﹢
+!
+3‹dk›
+@
+2‹dk›
+!
+3‹dk›
+8﹢
+@
+2‹dk›
+8﹢
+!
+←‹nd›
+1-
+→‹nd›
+;
+
+:‹ospill›     # ‹ospill› : free rax for the top items: when one of D's lowest n
+              # is in rax, push the bottom items up to and including it (the
+              # lowest go to memory first, or not at all); ‹ospd› is how many [ n -> ]
+→‹ospn›
+0→‹ospk›
+←‹ospn›
+1<
+[             # n >= 1: k = 1 + the last of items 0 .. n-1 in rax
+0→‹ospi›
+{
+←‹ospi›
+‹dk›
+@
+1-
+[
+←‹ospi›
+1﹢
+→‹ospk›
+]
+←‹ospi›
+1﹢
+"
+→‹ospi›
+←‹ospn›
+﹤
+1+
+}
+]
+←‹ospk›
+→‹ospd›
+{
+←‹ospk›
+[
+^
+]
+0‹pushit›
+‹odrop0›
+←‹ospk›
+1-
+→‹ospk›
+0
+}
+;
+
+:‹odefer›     # ‹odefer› : defer a push of a kind 2-4 item     [ kind v -> ]
+→‹ov›
+→‹ok›
+←‹opt›
+[             # -n: the pre-W19 bytes
+←‹ok›
+2-
+[             #   68 imm32               push imm32
+104‹ro›
+←‹ov›
+‹rw›
+^
+]
+72‹ro›
+139‹ro›
+←‹ok›
+3-
+[             #   48 8B 45 d 50          mov rax, [rbp+d]; push rax
+69‹ro›
+←‹ov›
+‹ro›
+80‹ro›
+^
+]
+4‹ro›         #   48 8B 04 25 a32 50     mov rax, [a32]; push rax
+37‹ro›
+←‹ov›
+‹rw›
+80‹ro›
+^
+]
+←‹nd›
+4-
+[             # D is full (four): its bottom item is pushed for real
+0‹pushit›
+‹odrop0›
+]
+←‹ok›
+←‹nd›
+‹dk›
+!
+←‹ov›
+←‹nd›
+‹dk›
+8﹢
+!
+←‹nd›
+1﹢
+→‹nd›
+;
+
+:‹ounder›     # ‹ounder› : put D's second item in rax, pushing out a deeper
+              # item in rax first (a dup's copy, an earlier result); 1 [ -> f ]
+←‹nd›
+2-
+‹ospill›
+←‹nd›
+2-
+‹dk›
+@
+1-
+[
+1
+^
+]
+←‹nd›
+2-
+0
+‹oload›
+1
+←‹nd›
+2-
+‹dk›
+!
+1
+;
+
+:‹obinop›     # ‹obinop› : 1+k when the template starts 58 48 (8k+1) 04 24,
+              # pop rax; add/or/and/sub/xor [rsp],rax (k 0 1 4 5 6), else 0 [ -> f ]
+←‹on›
+5﹤
+1+
+[             # shorter than 5 bytes
+0
+^
+]
+←‹ob›
+@
+65535$
+18520-        # 58 48
+[
+←‹ob›
+3﹢
+?
+4-
+[
+←‹ob›
+4﹢
+?
+36-
+[
+←‹ob›
+2﹢
+?
+→‹ox›
+←‹ox›
+7$
+1-
+[
+←‹ox›
+17-
+[
+0
+^
+]
+←‹ox›
+25-
+[
+0
+^
+]
+←‹ox›
+57-
+[
+0
+^
+]
+←‹ox›
+3>
+1﹢
+^
+]
+]
+]
+]
+0
+;
+
+:‹oshop›      # ‹oshop› : k when the template starts 59 48 D3 (24+8k-32) 24,
+              # pop rcx; shl/shr/sar qword [rsp],cl (k 4 5 7), else 0 [ -> f ]
+←‹on›
+5﹤
+1+
+[
+0
+^
+]
+←‹ob›
+@
+16777215$
+13846617-     # 59 48 D3
+[
+←‹ob›
+4﹢
+?
+36-
+[
+←‹ob›
+3﹢
+?
+→‹ox›
+←‹ox›
+36-
+[
+4
+^
+]
+←‹ox›
+44-
+[
+5
+^
+]
+←‹ox›
+60-
+[
+7
+^
+]
+]
+]
+0
+;
+
+:‹onext5›     # ‹onext5› : step past the template's first five bytes: 0 when
+              # none are left, else 1                              [ -> f ]
+←‹ob›
+5﹢
+→‹ob›
+←‹on›
+5-
+→‹on›
+0→‹obk›
+←‹on›
+[
+0
+^
+]
+1
+;
+
+:‹oimm›       # ‹oimm› : D's top is a constant: fold it into a binop or a
+              # shift as an immediate.  0 when the template is used up [ -> f ]
+←‹nd›
+1-
+‹dk›
+8﹢
+@
+→‹ov2›
+‹oshop›
+→‹osk›
+←‹ov2›
+64﹤
+[             # a count of 64 or more (or negative) stays a real shift
+0→‹osk›
+]
+←‹obk›
+←‹osk›
+|
+[             # neither
+1
+^
+]
+0→‹oreg›
+←‹nd›
+2﹤
+[             # something under it: in rax, if it can be
+‹ounder›
+→‹oreg›
+]
+←‹nd›
+1-
+→‹nd›
+←‹oreg›
+[
+‹oflush›
+]
+←‹obk›
+[             # a shift
+72‹ro›
+193‹ro›
+←‹oreg›
+[             #   48 C1 (04+8k) 24 v     sh qword [rsp], v
+←‹osk›
+8﹡
+4﹢
+‹ro›
+36‹ro›
+←‹ov2›
+‹ro›
+‹onext5›
+^
+]
+←‹osk›        #   48 C1 (E0+8(k-4)) v    sh rax, v
+4-
+8﹡
+224﹢
+‹ro›
+←‹ov2›
+‹ro›
+‹onext5›
+^
+]
+72‹ro›        # a binop
+129‹ro›
+←‹oreg›
+[             #   48 81 (04+8k) 24 imm32 op qword [rsp], imm32
+←‹obk›
+1-
+8﹡
+4﹢
+‹ro›
+36‹ro›
+←‹ov2›
+‹rw›
+‹onext5›
+^
+]
+←‹obk›        #   48 81 (C0+8k) imm32    op rax, imm32
+1-
+8﹡
+192﹢
+‹ro›
+←‹ov2›
+‹rw›
+‹onext5›
+;
+
+:‹orcx›       # ‹orcx› : a binop on two deferred items: the second in rax, the
+              # top in rcx, `op rax,rcx`.  0 when the template is used up [ -> f ]
+←‹obk›
+[
+1
+^
+]
+←‹nd›
+2﹤
+1+
+[
+1
+^
+]
+←‹nd›
+1-
+‹dk›
+@
+1-
+[             # the top is in rax: it moves to rcx and the one under it to rax
+←‹nd›
+2-
+‹dk›
+@
+1-
+[             #   both in rax (a dup): as it stands
+1
+^
+]
+←‹nd›
+2-
+‹ospill›
+72‹ro›        #   48 89 C1                 mov rcx, rax
+137‹ro›
+193‹ro›
+←‹nd›
+1-
+→‹nd›
+←‹nd›
+1-
+0
+‹oload›
+1
+←‹nd›
+1-
+‹dk›
+!
+72‹ro›        #   48 op C8                 op rax, rcx
+←‹ob›
+2﹢
+?
+‹ro›
+200‹ro›
+‹onext5›
+^
+]
+‹ounder›
+[
+1
+^
+]
+←‹nd›
+1-
+1
+‹oload›
+←‹nd›
+1-
+→‹nd›
+72‹ro›        # 48 op C8                 op rax, rcx
+←‹ob›
+2﹢
+?
+‹ro›
+200‹ro›
+‹onext5›
+;
+
+:‹opr›        # ‹opr› : 1+r when b is pop r (58 59 5A 5E 5F), else 0 [ b -> f ]
+88-
+→‹ox›
+←‹ox›
+3﹤
+1+
+[
+←‹ox›
+1﹢
+^
+]
+←‹ox›
+6-
+[
+7
+^
+]
+←‹ox›
+7-
+[
+8
+^
+]
+0
+;
+
+:‹ocount›     # ‹ocount› : how many leading pops D can feed      [ -> n ]
+0→‹ocnt›
+{
+←‹ocnt›
+←‹on›
+﹤
+[
+←‹ocnt›
+^
+]
+←‹ocnt›
+←‹nd›
+﹤
+[
+←‹ocnt›
+^
+]
+←‹ob›
+←‹ocnt›
+﹢
+?
+‹opr›
+[
+←‹ocnt›
+^
+]
+←‹ocnt›
+1﹢
+→‹ocnt›
+0
+}
+;
+
+:‹opops›      # ‹opops› : the template's leading pops take D's top items into
+              # their registers.  0 when the template is used up    [ -> f ]
+‹ocount›
+→‹ocnt›
+←‹ocnt›
+[
+1
+^
+]
+←‹nd›
+→‹otop›       # item j of the pops is D's otop-1-j
+←‹nd›
+←‹ocnt›
+-
+→‹nd›
+0→‹ofr›       # is a non-rax item popped into rax?
+0→‹oj›
+{
+←‹ob›
+←‹oj›
+﹢
+?
+‹opr›
+1-
+[
+←‹otop›
+1-
+←‹oj›
+-
+‹dk›
+@
+1-
+1<
+[
+1→‹ofr›
+]
+]
+←‹oj›
+1﹢
+"
+→‹oj›
+←‹ocnt›
+﹤
+1+
+}
+←‹ofr›
+1-
+[             # then an item left in D that sits in rax goes out first
+←‹nd›
+‹ospill›
+←‹otop›       #   and the popped items moved down with the rest
+←‹ospd›
+-
+→‹otop›
+]
+0→‹oj›        # the items in rax move first ...
+{
+←‹otop›
+1-
+←‹oj›
+-
+→‹oidx›
+←‹oidx›
+‹dk›
+@
+1-
+[
+←‹oidx›
+←‹ob›
+←‹oj›
+﹢
+?
+‹opr›
+1-
+‹oload›
+]
+←‹oj›
+1﹢
+"
+→‹oj›
+←‹ocnt›
+﹤
+1+
+}
+0→‹oj›        # ... then the others, which rax no longer holds
+{
+←‹otop›
+1-
+←‹oj›
+-
+→‹oidx›
+←‹oidx›
+‹dk›
+@
+1-
+1<
+[
+←‹oidx›
+←‹ob›
+←‹oj›
+﹢
+?
+‹opr›
+1-
+‹oload›
+]
+←‹oj›
+1﹢
+"
+→‹oj›
+←‹ocnt›
+﹤
+1+
+}
+←‹ob›
+←‹ocnt›
+﹢
+→‹ob›
+←‹on›
+←‹ocnt›
+-
+→‹on›
+←‹on›
+[
+0
+^
+]
+1
+;
+
+:‹odup›       # ‹odup› : `"`, one more of the top                       [ -> ]
+←‹nd›
+[             # nothing deferred: 48 8B 04 24   mov rax, [rsp]
+72‹ro›
+139‹ro›
+4‹ro›
+36‹ro›
+1
+0‹dk›
+!
+1→‹nd›
+^
+]
+←‹nd›         # else a copy of the top item
+1-
+‹dk›
+@
+←‹nd›
+1-
+‹dk›
+8﹢
+@
+‹odefer›
+;
+
+:‹oemit›      # ‹oemit› : emit template bytes through the optimizer; key is
+              # their op byte (0 for none)                 [ addr n key -> ]
+→‹okey›
+→‹on›
+→‹ob›
+←‹opt›
+[             # -n: verbatim
+←‹ob›
+←‹on›
+‹rc›
+^
+]
+←‹okey›
+34-
+[
+‹odup›
+^
+]
+‹obinop›
+→‹obk›
+←‹nd›
+1<
+[
+←‹nd›
+1-
+‹dk›
+@
+2-
+[
+‹oimm›
+[
+^
+]
+]
+]
+‹orcx›
+[
+^
+]
+‹opops›
+[
+^
+]
+‹oflush›
+←‹okey›
+4264192﹢
+?
+[             # not a push-rax template: as it stands
+←‹ob›
+←‹on›
+‹rc›
+^
+]
+←‹ob›
+←‹on›
+1-
+﹢
+?
+80-
+[             # its push rax is dropped and its result deferred
+←‹ob›
+←‹on›
+1-
+‹rc›
+1
+0‹dk›
+!
+1→‹nd›
+^
+]
+←‹ob›
+←‹on›
+‹rc›
+;
+
+:‹pushkeys›   # ‹pushkeys› : fill the push-rax key table at 0x411100; the
+              # same list as tools/mkblob2.py's PUSH_RAX_KEYS (test/run2.sh
+              # checks).  In ascending order: each store zeroes 3 bytes above
+1             # < 0x3C
+4264252!
+1             # ? 0x3F
+4264255!
+1             # @ 0x40
+4264256!
+1             # ~ 0x7E
+4264318!
+1             # » 0x86
+4264326!
+1             # ﹡ 0x93
+4264339!
+1             # ⊓ 0x94
+4264340!
+1             # ⊔ 0x95
+4264341!
+1             # ﹤ 0x96
+4264342!
+1             # 0xA4
+4264356!
+1             # 0xA6
+4264358!
+1             # 0xA7
+4264359!
+1             # 0xAE
+4264366!
+;
+
+:o          # o : emit one byte (W19: D written out first)          [ b -> ]
+‹oflush›    # ‹ro› below: a 32-bit store of a byte value writes three zeros
+‹ro›        # past the cursor; the buffer is zero-filled and the next emit
+;           # overwrites them, so only one byte is ever claimed
 
 :L          # L : emit the push-imm32 opcode                       [ -> ]
 104o        # 0x68
 ;
 
-:w          # w : emit a 32-bit little-endian dword                [ v -> ]
-←p
-!
-4a
+:w          # w : emit a 32-bit little-endian dword (W19: D out first) [ v -> ]
+‹oflush›
+‹rw›
 ;
 
 # W : emit the push of a constant, in whichever width the constant needs (M4).
@@ -426,9 +1393,11 @@ _
 :W          # W : emit `push <v>`, 32- or 64-bit wide              [ v -> ]
 "           # keep v; the copy decides the width
 31>         # v >> 31 : 0 exactly when v fits a sign-extended imm32
-[           # it fits ->
-L           #   0x68            push imm32
-w           #   the value, as one dword
+[           # it fits -> push imm32, deferred (W19: ‹odefer›)
+→‹oa›
+2
+←‹oa›
+‹odefer›
 ^
 ]
 72o         # 0x48 0xB8       mov rax, imm64
@@ -442,7 +1411,7 @@ w           # ... and its high dword
 
 :k          # k : backpatch a pending rel32 site to land here      [ site -> ]
 →s          # the site was left on the data stack by ':' '[' or '′'
-←p
+‹here›
 ←s
 -
 4-          # rel32 = p - (site + 4)
@@ -511,6 +1480,33 @@ _
 :E          # E : emit the template stored under a key             [ key -> ]
 f
 C
+;
+
+:‹otpl›     # ‹otpl› : E through the optimizer (W19)              [ key -> ]
+"
+→‹okb›
+f
+→R
+←R
+2+
+←R
+1+
+?
+←‹okb›
+‹oemit›
+;
+
+:‹ocond›    # ‹ocond› : blob record 2 (pop rax; test rax,rax; 0F) through
+2           # the optimizer, key 0 (W19)                          [ -> ]
+f
+→R
+←R
+2+
+←R
+1+
+?
+0
+‹oemit›
 ;
 
 
@@ -846,7 +1842,7 @@ o           # the opcode: 0xE8 call, or 0xE9 inside a ′ thunk
 4﹡
 4785152﹢
 →‹head›     # name b's list of pending sites
-←p          # this site joins it: the placeholder holds the old head ...
+‹here›      # this site joins it: the placeholder holds the old head ...
 ←‹head›
 @
 "
@@ -1022,13 +2018,15 @@ _
 ^
 ]
 232o        #   0xE8 = call rel32
-←p
+‹here›
 4+
 -           #   rel32 = body - (p + 4)
 w
 ^
 ]
-C           # a template: copy its body verbatim
+_           # a template: through the optimizer (W19)
+←b
+‹otpl›
 ;
 
 
@@ -1400,7 +2398,7 @@ f
 [           #   a long name.  Not an atom: a word defined further down (M2,
 233o        #   W10-A).  Its address is not known yet, so push a thunk that jumps to
 5w          #   it instead: jmp over [jmp rel32], with that rel32 on the name's
-←p          #   pending list.  ⍎ calling the thunk lands in the word through a
+‹here›      #   pending list.  ⍎ calling the thunk lands in the word through a
 →r          #   tail jump, so it behaves exactly like the word itself.
 233
 ‹forward›
@@ -1411,15 +2409,15 @@ w
 ^
 ]
 233o        #   an atom: 0xE9 = jmp over the thunk, around its own template
-←p
+‹here›
 →j          #   the jmp's placeholder site
 0
 w
-←p
+‹here›
 →r          #   the thunk itself starts here
 1E          #   [prologue]
 ←b
-E           #   [the atom's own template]
+‹otpl›      #   [the atom's own template] (W19: through the optimizer)
 94E         #   [epilogue]
 ←j
 k           #   backpatch the jmp to land after the thunk
@@ -1637,13 +2635,13 @@ V
 :‹recdef›   # ‹recdef› : `:name`'s header, for a name number   [ name -> site ]
 →b          # exactly what the ':' case in `t` emits: jmp over the body,
 233o        # dict[name] = the body, patch the forward calls, the prologue
-←p
+‹here›
 4﹢
 ←b
 Y
 !
 ‹resolve›
-←p
+‹here›
 0
 w
 1E
@@ -2009,7 +3007,7 @@ o
 ;
 
 :‹linkstubs› # ‹linkstubs› : emit stubs A and B, patch the calls to them [ -> ]
-←p
+‹here›
 →‹stubA›
 72o         # 48 81 ED imm32     sub rbp, 8k
 129o
@@ -2037,7 +3035,7 @@ o
 ‹linkcell›
 w
 195o        # C3                 ret
-←p
+‹here›
 →‹stubB›
 72o         # 48 8B 45 disp8     mov rax, [rbp+h]
 139o
@@ -2273,7 +3271,7 @@ w
 "
 [           # another adverb: ⟦operand A⟧ becomes its operand
 233o        #   0xE9 = jmp over the block
-←p
+‹here›
 →‹dsite›
 0
 w
@@ -2328,15 +3326,12 @@ e           #   anything else: the template or the call, as always
 ‹linkread›
 ^
 ]
-1-          # a local: exactly ⇐x's bytes
+1-          # a local: exactly ⇐x's deferred push (W19)
 8*
-→b
-72o         #   0x48 0x8B 0x45 disp  mov rax, [rbp+disp]
-139o
-69o
-←b
-o
-80o         #   0x50                 push rax
+→‹oa›
+3
+←‹oa›
+‹odefer›
 ;
 
 :‹badglyph› # ‹badglyph› : `GOLF: <glyph><tail> at line N`, exit 2 (W13-A) [ tail glyph -> !!! ]
@@ -2402,11 +3397,13 @@ Z           #   fold the digit in
 
 "
 39-
-[           # 39 is the quote: a char literal, emitted as push imm32 <next byte>
-_
+[           # 39 is the quote: a char literal, a push imm32 of the next byte
+_           #   (W19: deferred, as W's)
 ‹read›
-L
-w
+→‹oa›
+2
+←‹oa›
+‹odefer›
 ^
 ]
 
@@ -2417,13 +3414,13 @@ _
 ‹getname›   #   its name is the next byte, or a ‹long name›
 →b
 233o        #   0xE9 = jmp over the body about to be compiled
-←p
+‹here›
 4+          #   the body begins after the 4-byte jmp displacement
 ←b
 Y
 !           #   dict[name] = body address
 ‹resolve›   #   and every call that got here first now lands on it (M2)
-←p          #   the displacement's own address ...
+‹here›      #   the displacement's own address ...
 0
 w           #   ... emitted as a placeholder, and left on the stack for ';'
 1E          #   the word prologue (blob record 1)
@@ -2482,7 +3479,7 @@ w
 1<
 [           #   W16-A: a block reads its locals, so the exit is `call stub B`,
 232o        #   patched by ‹linkstubs› below, after the epilogue
-←p
+‹here›
 →‹lsite›
 0
 w
@@ -2502,9 +3499,9 @@ k           #   backpatch the ':' or '⊚' jmp to land after it
 91-
 [           # '[' : run the body when TOS == 0
 _
-2E          #   blob record 2: pop rax; test rax,rax; 0F
+‹ocond›      #   blob record 2: pop rax; test rax,rax; 0F
 133o        #   0x85 -> JNZ rel32, skipping the body when TOS != 0
-←p
+‹here›
 0
 w           #   the placeholder site stays on the stack for ']'
 1000001     #   under the `[` tag (W12-A7)
@@ -2524,7 +3521,7 @@ k
 123-
 [           # '{' : loop start — emits nothing, just marks the target
 _
-←p
+‹here›
 1000002     #   under the `{` tag (W12-A7)
 ^
 ]
@@ -2539,7 +3536,7 @@ _
 _           #   then land `⋄`'s exit here
 →‹else›
 233o        #   0xE9 jmp rel32
-←p
+‹here›
 4+
 -
 w
@@ -2548,9 +3545,9 @@ k
 ^
 ]
 _           #   the `{` tag
-2E
+‹ocond›
 132o        #   0x84 -> JZ rel32
-←p
+‹here›
 4+
 -           #   a negative rel32 back to the '{'
 w
@@ -2565,7 +3562,7 @@ D           #   its length, in decimal, terminated by one space
 233o        #   0xE9 = jmp over the data
 "
 w           #   the length is exactly the jmp displacement
-←p
+‹here›
 606208-
 →v          #   the data's virtual address, for the push below
 {
@@ -2596,13 +3593,13 @@ X           #   the whole job is X's, since M-CHAIN2 shares it
 [           # 0x8E “ : a string literal, closed by the same byte
 _
 233o        #   0xE9 = jmp over the block
-←p
+‹here›
 →j          #   the jmp's placeholder site
 0
 w
-←p
+‹here›
 →l          #   the block's 4-byte length field goes here
-←p
+‹here›
 606208-
 →v          #   ... and its address is the string's value
 0
@@ -2640,12 +3637,15 @@ _
 ‹getname›   #   the name is the next byte, or a ‹long name› — whose number
 8*          #   256..511 puts its cell at 0x4E0800..0x4E0FF8, past every
 5111808+    #   one-byte name's.  Cell = 0x4E0000 + 8*name (M3W)
-88o         #   0x58                 pop rax
-72o         #   0x48 0x89 0x04 0x25  mov [cell], rax
-137o
-4o
-37o
-w
+76105816    #   58 48 89 04 25       pop rax; mov [cell], rax — staged at
+4264448!    #   0x411200 for the optimizer (W19), whose pop takes D's top
+37
+4264452!
+4264448
+5
+0
+‹oemit›
+w           #   the cell
 ^
 ]
 
@@ -2655,13 +3655,11 @@ w
 _
 ‹getname›
 8*
-5111808+
-72o         #   0x48 0x8B 0x04 0x25  mov rax, [cell] — the full 64-bit cell, so
-139o        #   a wide or negative value round-trips (M3W; it was a mov eax)
-4o
-37o
-w
-80o         #   0x50                 push rax
+5111808+    #   mov rax, [cell]; push rax — the full 64-bit cell (M3W) —
+→‹oa›       #   deferred (W19): kind 4, the cell's address
+4
+←‹oa›
+‹odefer›
 ^
 ]
 
@@ -2672,20 +3670,20 @@ _           #   The header is ':'s exactly; the frame is what it adds.  Locals
 ‹getname›   #   are opt-in because `^` is an epilogue that can appear anywhere
 →b          #   in a body and a single-pass compiler cannot know a frame size
 233o        #   until ';' — so the only frame that costs nothing to the words
-←p          #   that do not want one is a frame nobody else reserves.
+‹here›      #   that do not want one is a frame nobody else reserves.
 4+
 ←b
 Y
 !           #   dict[name] = body address
 ‹resolve›
-←p
+‹here›
 0
 w           #   the jmp displacement, left on the stack for ';'
 1E          #   the word prologue (blob record 1)
 72o         #   0x48 0x81 0xED imm32  sub rbp, 8*locals — the slots, below the
 129o        #   return address.  How many is not known until ';', so the
 237o        #   immediate is left unpatched and starts the list of sites ';'
-←p          #   fills in (M-FRAME2): it holds 0, the end of that list
+‹here›      #   fills in (M-FRAME2): it holds 0, the end of that list
 →‹frame›
 0
 w
@@ -2704,11 +3702,13 @@ _
 ‹getname›   #   the name is the next byte, or a ‹long name›
 →b
 ‹slot›      #   its displacement off rbp, a disp8 for every legal local
-88o         #   0x58                 pop rax
-72o         #   0x48 0x89 0x45 disp  mov [rbp+disp], rax
-137o
-69o
-o           #   the displacement
+4264452!    #   58 48 89 45 disp     pop rax; mov [rbp+disp], rax — staged
+1166624856  #   at 0x411200 for the optimizer (W19)
+4264448!
+4264448
+5
+0
+‹oemit›
 ^
 ]
 
@@ -2730,12 +3730,11 @@ _
 ‹linkread›
 ^
 ]
-‹slot›
-72o         #   0x48 0x8B 0x45 disp  mov rax, [rbp+disp]
-139o
-69o
-o
-80o         #   0x50                 push rax
+‹slot›      #   mov rax, [rbp+disp]; push rax, deferred (W19): kind 3
+→‹oa›
+3
+←‹oa›
+‹odefer›
 ^
 ]
 
@@ -2768,7 +3767,7 @@ _           #   now only so that it can ask whether there is a frame to release.
 129o        #   0x48 0x81 0xC5 imm32  add rbp, <patched at ';'>
 197o
 ←‹frame›    #   the placeholder holds the previous site ...
-←p
+‹here›
 →‹frame›    #   ... and this one becomes the head
 w
 ]
@@ -2783,13 +3782,13 @@ _           #   the header is ':'s, plus the two state cells
 ‹getname›   #   its name is the next byte, or a ‹long name›
 →b
 233o        #   0xE9 = jmp over the body about to be compiled
-←p
+‹here›
 4+          #   the body begins after the 4-byte jmp displacement
 ←b
 Y
 !           #   dict[name] = body address
 ‹resolve›   #   and every call that got here first now lands on it (M2)
-←p          #   the displacement's own address ...
+‹here›      #   the displacement's own address ...
 0
 w           #   ... emitted as a placeholder, and left on the stack for ';'
 1E          #   the word prologue (blob record 1)
@@ -2807,7 +3806,7 @@ _
 [           #   in a `[`: end the then-branch with a jmp to `]`, and send the
 _           #   `[`'s jnz here, to the else-branch
 233o        #   0xE9 jmp rel32, its site patched by `]`
-←p
+‹here›
 →‹else›
 0
 w
@@ -2820,9 +3819,9 @@ k           #   the `[`'s site, under its tag
 1000002-
 [           #   in a `{`: c is computed — leave the loop unless it is 0
 _
-2E          #   blob record 2: pop rax; test rax,rax; 0F
+‹ocond›      #   blob record 2: pop rax; test rax,rax; 0F
 133o        #   0x85 -> JNZ rel32 to past `}`
-←p
+‹here›
 0
 w           #   the exit site, above the loop target
 1000004
@@ -2872,7 +3871,7 @@ _           #   compiled in place and jumped over; ⟧ pushes its address.
 ‹badglyph›
 ]
 233o        #   0xE9 = jmp over the block
-←p
+‹here›
 0
 w           #   the placeholder site, for ⟧
 1E          #   the word prologue (blob record 1)
@@ -3037,27 +4036,51 @@ B
 @BLOB@
 
 
+:‹flag›     # ‹flag› : act on one command-line argument             [ ptr -> ]
+@
+16777215$   # its first three bytes, the NUL included
+→‹oa›
+←‹oa›
+26413﹣      # 0x00672D `-g`: the symbol map (W11-3B)
+[
+1→‹debug›
+]
+←‹oa›
+28205﹣      # 0x006E2D `-n`: no optimizer, the pre-W19 bytes (W19)
+[
+0→‹opt›
+]
+;
+
 # ---------------------------------------------------------------------------
 # The main program.  It runs first: every definition above is a jmp-over.
 # ---------------------------------------------------------------------------
 
 →T          # the blob escape just pushed the template table's address
 64→‹pos›    # line 1 of the program (W11-3B)
-0→‹debug›   # `-g` (W11-3B): argv[1] is the 8-byte cell 16 past the entry rsp,
-5177408     # whose stash STARTUP2 left at 0x4F0040 (0 when there is none)
+0→‹debug›   # `-g` (W11-3B) and `-n` (W19): argv[1] is the 8-byte cell 16
+1→‹opt›     # past the entry rsp, argv[2] the next, whose stash STARTUP2 left
+‹pushkeys›  # at 0x4F0040 (0 when there is none); each may be either flag
+5177408
 ⊙
 16﹢
 ⊙
 "
 1<
-[           # an argument: is it exactly `-g`?
-@
-16777215$   #   its first three bytes: `-`, `g`, the NUL
-26413﹣      #   0x00672D
+[           # an argument
 "
+‹flag›
+5177408     #   and a second one?
+⊙
+24﹢
+⊙
+"
+1<
 [
-1→‹debug›
+"
+‹flag›
 ]
+_
 ]
 _
 H           # paint the ELF header into the (zeroed) buffer

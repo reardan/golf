@@ -41,11 +41,22 @@ ensure_seed v1c && ok "v1c (pinned release binary, ../SEEDS)" || { no "v1c unava
 # the bootstrap seed.
 "$TMP/seed" < self/golf2.golf > "$TMP/golf2" 2>/dev/null && chmod +x "$TMP/golf2" \
   && [ -s "$TMP/golf2" ] && ok "seed compiles self/golf2.golf -> golf2" || no "seed compiles golf2.golf"
+# W19: golf2 optimizes (the seed does not), so the seed-built golf2 is the
+# unoptimized build of an optimizing compiler.  golf2 -n emits exactly the
+# seed's bytes; golf2' (built by golf2) is the optimized build, and the
+# fixpoint is one rung up: golf2' compiles itself back to itself.
+"$TMP/golf2" -n < self/golf2.golf 2>/dev/null | cmp -s - "$TMP/golf2" \
+  && ok "golf2 -n builds itself exactly as the seed does (W19)" || no "golf2 -n != seed's golf2"
 "$TMP/golf2" < self/golf2.golf > "$TMP/golf2p" 2>/dev/null && chmod +x "$TMP/golf2p"
-cmp -s "$TMP/golf2" "$TMP/golf2p" \
-  && ok "golf2 self-hosts (fixpoint: golf2 == golf2')" || no "golf2 fixpoint (golf2 == golf2')"
+"$TMP/golf2p" < self/golf2.golf > "$TMP/golf2pp" 2>/dev/null
+cmp -s "$TMP/golf2p" "$TMP/golf2pp" \
+  && ok "golf2 self-hosts (fixpoint: golf2' == golf2'')" || no "golf2 fixpoint (golf2' == golf2'')"
 # Everything below this line exercises the converged self-hosted compiler.
+cp -f "$TMP/golf2" "$TMP/golf2s"     # W19: the seed's build, kept for the golfref -n check
 cp -f "$TMP/golf2p" "$TMP/golf2"
+# W19: golf2n is `golf2 -n`, the optimizer off — the bytes the seed emits, so
+# every seed == golf2 parity check below compares the seed with golf2n.
+printf '#!/bin/sh\nexec "%s" -n "$@"\n' "$TMP/golf2" > "$TMP/golf2n"; chmod +x "$TMP/golf2n"
 
 echo "The v2 compiler still handles all of v1"
 "$TMP/golf2" < examples/v1/hello.golf > "$TMP/h" 2>/dev/null && chmod +x "$TMP/h"
@@ -1025,10 +1036,10 @@ echo "64-bit variable bank (M3W): →x / ←x round-trip a full 64-bit value"
   && ok "adjacent names keep their own 8-byte cells"   || no "bank stride overlap"
 [ "$(printf '%s' '7→a3→b←a←b+←a←b-*Ṅ10)' | gc)" = "40" ] \
   && ok "regression: (a+b)*(a-b) is still 40"    || no "M3 regression"
-# The ENCODING, not just the value: →x is `pop rax; mov [bank+8*'x'], rax` and
+# The ENCODING, not just the value (W19: with the optimizer off, golf2n): →x is `pop rax; mov [bank+8*'x'], rax` and
 # ←x is `mov rax,[bank+8*'x']; push rax`.  'x' is 120, so the cell is
 # 0x4E0000+960 = 0x4E03C0 -> c0034e00 little-endian.
-w8enc(){ printf '%s' "$1" | python3 tools/codepage.py encode | "$TMP/golf2" 2>/dev/null \
+w8enc(){ printf '%s' "$1" | python3 tools/codepage.py encode | "$TMP/golf2n" 2>/dev/null \
            | od -An -tx1 -v | tr -d ' \n'; }
 case "$(w8enc '5→x←x)')" in
   *5848890425c0034e00*) ok "→x is pop rax; mov [0x4E03C0], rax (REX.W, stride 8)";;
@@ -1556,6 +1567,13 @@ nat = {}
 for m in re.finditer(rb":" + bytes([mkblob2.LNAME_BYTE]) + rb"(_n\w+)" + bytes([mkblob2.RNAME_BYTE]) + rb"`(\d+) ", b):
     e = m.end() + int(m.group(2)) + len(codepage.encode("⍎"))
     nat[m.group(1)] = b[m.start(1) + len(m.group(1)) + 1:e]
+# W19: a routine mknative.py writes as an alias of its Golf twin, `:‹_nX›‹_gX›;`,
+# gets the twin's body inline instead, when that body has no long name (‹_gA›'s `1`).
+L, R = bytes([mkblob2.LNAME_BYTE]), bytes([mkblob2.RNAME_BYTE])
+gbody = {m.group(1): m.group(2) for m in re.finditer(rb":" + L + rb"(_g\w+)" + R + rb"([^" + L + rb";]*);", b)}
+for m in re.finditer(rb":" + L + rb"(_n\w+)" + R + L + rb"(_g\w+)" + R + rb";", b):
+    if m.group(2) in gbody:
+        nat[m.group(1)] = gbody[m.group(2)]
 out, i, skip = bytearray(), 0, False
 while i < len(b):
     c = b[i]
@@ -1841,7 +1859,7 @@ echo "Sized frames (M-FRAME2, W9-4D): a ⊡ word reserves one cell per local it 
 # ⊡ emits `sub rbp, imm32` and every `^` an `add rbp, imm32`, each immediate left
 # holding the previous site; `;` walks that list and writes 8*k into each, k the
 # number of distinct locals (a..h or ‹long›) named in the definition.
-w94dbin(){ printf '%s' "$1" | python3 tools/codepage.py encode | "$TMP/golf2" > "$TMP/w94d.bin" 2>/dev/null; }
+w94dbin(){ printf '%s' "$1" | python3 tools/codepage.py encode | "$TMP/golf2n" > "$TMP/w94d.bin" 2>/dev/null; }  # W19: unoptimized bytes
 w94dhas(){ python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); print(d.count(bytes.fromhex(sys.argv[2])))' "$TMP/w94d.bin" "$1"; }
 w94dbin '⊡t⇒a⇒‹b›⇐a⇐‹b›+"[^]1+;'
 [ "$(w94dhas 4881ed10000000)" = 1 ] && [ "$(w94dhas 4881c510000000)" = 2 ] \
@@ -2186,8 +2204,14 @@ w11eprog "$w11ea" "$w11eb" > "$TMP/e.cap.g2"
 cp "$TMP/e.out" "$TMP/e.cap.bin"
 python3 boot/golfref.py < "$TMP/e.src" > "$TMP/e.cap.ref" 2>/dev/null
 cmp -s "$TMP/e.cap.bin" "$TMP/e.cap.ref" && ok "oracle: golfref emits the same 196608 bytes" || no "oracle at the cap"
-[ "$(w11e "$TMP/seed" < "$TMP/e.cap.g2")" = 0 ] && cmp -s "$TMP/e.out" "$TMP/e.cap.bin" \
-  && ok "... and so does seed" || no "seed at the cap"
+# W19: the seed does not optimize, so it meets the cap with its own program,
+# sized by golf2n (golf2 -n, the seed's bytes exactly)
+[ "$(w11eprog 0 0 | w11e "$TMP/golf2n")" = 0 ] && w11e0n=$(stat -c%s "$TMP/e.out") || w11e0n=0
+w11edn=$((196608 - w11e0n)); w11ebn=0; while [ $(((w11edn - 5*w11ebn) % w11eu)) -ne 0 ]; do w11ebn=$((w11ebn+1)); done
+w11eprog $(((w11edn - 5*w11ebn) / w11eu)) "$w11ebn" > "$TMP/e.capn.g2"
+[ "$(w11e "$TMP/golf2n" < "$TMP/e.capn.g2")" = 0 ] && [ "$(w11efsz "$TMP/e.out")" = "196608 196608" ] && cp "$TMP/e.out" "$TMP/e.capn.bin" \
+  && [ "$(w11e "$TMP/seed" < "$TMP/e.capn.g2")" = 0 ] && cmp -s "$TMP/e.out" "$TMP/e.capn.bin" \
+  && ok "... and so do seed and golf2 -n, on their own program at the cap (W19)" || no "seed at the cap"
 w11eprog $((w11ea + 1)) "$w11eb" > "$TMP/e.over.g2"
 [ "$(w11e "$TMP/golf2" < "$TMP/e.over.g2")" = 2 ] && [ "$(cat "$TMP/e.err")" = "GOLF: program too large" ] && [ ! -s "$TMP/e.out" ] \
   && ok "$w11eu bytes (one ⊕) over the cap: GOLF: program too large on fd 2, exit 2, nothing on fd 1" || no "over the cap: $(cat "$TMP/e.err")"
@@ -2266,7 +2290,8 @@ w112long=$(printf 'x%.0s' $(seq 1 251))
 w112p='⎘“cube.g2“⎘“twelve.g2“‹cube›Ṅ⎘“d1.g2“'
 printf '%s' '7)' > "$TMP/inc/d8.g2"
 [ "$(printf '%s' "$w112p" | w112a "$TMP/golf2")" = 0 ] && cp "$TMP/inc/p" "$TMP/inc/p.g2" \
-  && [ "$(printf '%s' "$w112p" | w112a "$TMP/seed")" = 0 ] && cmp -s "$TMP/inc/p" "$TMP/inc/p.g2" \
+  && [ "$(printf '%s' "$w112p" | w112a "$TMP/golf2n")" = 0 ] && cp "$TMP/inc/p" "$TMP/inc/p.n" \
+  && [ "$(printf '%s' "$w112p" | w112a "$TMP/seed")" = 0 ] && cmp -s "$TMP/inc/p" "$TMP/inc/p.n" \
   && (cd "$TMP/inc" && python3 "$EXP/boot/golfref.py" < src > p.ref 2>/dev/null) && cmp -s "$TMP/inc/p.ref" "$TMP/inc/p.g2" \
   && [ "$("$TMP/inc/p.g2")" = "$(printf '1728\007')" ] \
   && ok "seed, golf2 and boot/golfref.py emit the same bytes for nested and repeated includes" || no "include parity (seed/golf2/golfref)"
@@ -2581,9 +2606,10 @@ printf ':‹sq›"*;\n:f‹sq›;\n5fṄ\n' > "$TMP/w113/c.golfj"
 cat "$TMP/pre.gb" <(w112enc < "$TMP/w113/c.golfj") > "$TMP/w113/c.src"
 "$TMP/golf2" -g < "$TMP/w113/c.src" > "$TMP/w113/g.bin" 2> "$TMP/w113/g.map"
 "$TMP/seed" -g < "$TMP/w113/c.src" > "$TMP/w113/s.bin" 2>/dev/null
-cmp -s "$TMP/w113/g.bin" "$TMP/w113/c" && cmp -s "$TMP/w113/s.bin" "$TMP/w113/c" \
+"$TMP/golf2" -g -n < "$TMP/w113/c.src" > "$TMP/w113/n.bin" 2>/dev/null
+cmp -s "$TMP/w113/g.bin" "$TMP/w113/c" && cmp -s "$TMP/w113/s.bin" "$TMP/w113/n.bin" \
   && [ "$(grep -c . "$TMP/w113/g.map")" = "$(grep -c . "$TMP/w113/c.map")" ] \
-  && ok "golf2 -g: the same binary as golf2 and the seed, the map on fd 2 ($(grep -c . "$TMP/w113/c.map") words)" || no "golf2 -g"
+  && ok "golf2 -g: the same binary as golf2 (and golf2 -g -n as the seed), the map on fd 2 ($(grep -c . "$TMP/w113/c.map") words)" || no "golf2 -g"
 python3 - "$TMP/w113/c" "$TMP/w113/c.map" "$EXP/boot" <<'PY' && ok "every c.map address is a word body in c (the prologue is there), f's call lands on ‹sq›, ⌫ is a glyph" || no "map vs binary"
 import re, sys
 sys.path.insert(0, sys.argv[3]); import v1
@@ -2761,7 +2787,8 @@ printf '%s' ':‹vend›3;' | w112enc > "$TMP/inc/vendor/vend.g2"
   && ok "search order: as written, lib/, then vendor/; in none of them: GOLF: cannot include nope.g2" || no "vendor search order: $(cat "$TMP/inc/err")"
 w114p='⎘“pkg/pt.g2“⎘“vend.g2“⊜q a ‹b›;3 4‹pt›‹norm2›Ṅ‹vend›Ṅ7 8q9‹set-q-b›"‹q-a›+⍕'
 [ "$(printf '%s' "$w114p" | w114a "$TMP/golf2")" = "0 " ] && cp "$TMP/inc/p" "$TMP/inc/p.g2" \
-  && [ "$(printf '%s' "$w114p" | w114a "$TMP/seed")" = "0 " ] && cmp -s "$TMP/inc/p" "$TMP/inc/p.g2" \
+  && [ "$(printf '%s' "$w114p" | w114a "$TMP/golf2n")" = "0 " ] && cp "$TMP/inc/p" "$TMP/inc/p.n" \
+  && [ "$(printf '%s' "$w114p" | w114a "$TMP/seed")" = "0 " ] && cmp -s "$TMP/inc/p" "$TMP/inc/p.n" \
   && (cd "$TMP/inc" && python3 "$EXP/boot/golfref.py" < src > p.ref 2>/dev/null) && cmp -s "$TMP/inc/p.ref" "$TMP/inc/p.g2" \
   && [ "$(chmod +x "$TMP/inc/p.g2"; "$TMP/inc/p.g2")" = "25314 16 " ] \
   && ok "seed, golf2 and boot/golfref.py emit the same bytes for records and a vendor/ include" || no "record parity (seed/golf2/golfref)"
@@ -2950,7 +2977,7 @@ if command -v gdb >/dev/null 2>&1 && [ "$(gdb -nx -batch -ex 'python print(4*4)'
   printf '%s\n' 'golf-break f' run golf-stack delete "break *$(sed -n 's/^‹inner› //p' "$TMP/w114d/u.map")" continue \
     golf-bt golf-stack stepi stepi golf-where golf-bt golf-stack > "$TMP/w114d/ucmds"
   w114du=$(cd "$TMP/w114d" && "$EXP/tools/golfgdb" --batch-script ucmds ./u 2>&1)
-  [ "$(echo "$w114du" | w114dm | tr '\n' '|')" = "golf: 0x… in ‹f›+7|data stack: depth 1|  [0] list @0x… len 5 [0 1 2 3 4]|golf: 0x… in ‹inner›+0|#0  0x… in ‹inner›+0|#1  0x… in ‹g›+77|#2  0x… in ‹f›+17|#3  0x… in (top level)|data stack: depth 1|  [0] 20|golf: 0x… in ‹inner›+4|golf: 0x… in ‹inner›+7|golf: 0x… in ‹inner›+7|#0  0x… in ‹inner›+7|#1  0x… in ‹g›+77|#2  0x… in ‹f›+17|#3  0x… in (top level)|data stack: depth 1|  [0] 20|" ] \
+  [ "$(echo "$w114du" | w114dm | tr '\n' '|')" = "golf: 0x… in ‹f›+7|data stack: depth 1|  [0] list @0x… len 5 [0 1 2 3 4]|golf: 0x… in ‹inner›+0|#0  0x… in ‹inner›+0|#1  0x… in ‹g›+73|#2  0x… in ‹f›+17|#3  0x… in (top level)|data stack: depth 1|  [0] 20|golf: 0x… in ‹inner›+4|golf: 0x… in ‹inner›+7|golf: 0x… in ‹inner›+7|#0  0x… in ‹inner›+7|#1  0x… in ‹g›+73|#2  0x… in ‹f›+17|#3  0x… in (top level)|data stack: depth 1|  [0] 20|" ] \
     && ok "inside a prologue (break *ADDR, stepi) golf-bt / golf-stack stay right; a ⊡ caller's local is skipped; a list shows its elements" \
     || no "golfgdb prologue/locals: $w114du"
   printf '%s\n' 'golf-break nosuch' > "$TMP/w114d/bad"; printf '%s\n' 'golf-break ‹inner›' run continue > "$TMP/w114d/cont"
@@ -3751,8 +3778,9 @@ done
 w12a7p='0→i{←i4<1+⋄←i2%[“e“⋄“o“]🗲←i1+→i}:s"[_0⋄0≺1+[1⋄2]]Ṅ;0s3s0 3-s'
 printf '%s' "$w12a7p" | cat "$TMP/pre.gb" <(python3 tools/codepage.py encode) > "$TMP/a7.src"
 "$TMP/seed" < "$TMP/a7.src" > "$TMP/a7.sbin" 2>/dev/null; "$TMP/golf2" < "$TMP/a7.src" > "$TMP/a7.bin" 2>/dev/null
+"$TMP/golf2n" < "$TMP/a7.src" > "$TMP/a7.nbin" 2>/dev/null
 python3 boot/golfref.py < "$TMP/a7.src" > "$TMP/a7.rbin" 2>/dev/null
-cmp -s "$TMP/a7.sbin" "$TMP/a7.bin" && cmp -s "$TMP/a7.rbin" "$TMP/a7.bin" && [ "$(printf '%s' "$w12a7p" | gc)" = "eoeo021" ] \
+cmp -s "$TMP/a7.sbin" "$TMP/a7.nbin" && cmp -s "$TMP/a7.rbin" "$TMP/a7.bin" && [ "$(printf '%s' "$w12a7p" | gc)" = "eoeo021" ] \
   && ok "seed, golf2 and golfref emit the same bytes for an if-else / while program" || no "⋄ three-way byte parity"
 [ "$(python3 tools/codepage.py decode < <(printf '%s' '\else' | python3 tools/codepage.py encode))" = "⋄" ] \
   && ok "\\else encodes to 0xB8 and decodes as ⋄" || no "⋄ code page"
@@ -3918,8 +3946,9 @@ done
 w12z2p='5→x⇡x⇡x⇣x←xṄ0→‹n›⇡‹n›←‹n›Ṅ⊡f⇒a⇡a⇣‹n›⇐a⇡a;3fṄ←‹n›Ṅ⊡g⇡a←aṄ;9→a g'
 printf '%s' "$w12z2p" | cat "$TMP/pre.gb" <(python3 tools/codepage.py encode) > "$TMP/z2.src"
 "$TMP/seed" < "$TMP/z2.src" > "$TMP/z2.sbin" 2>/dev/null; "$TMP/golf2" < "$TMP/z2.src" > "$TMP/z2.bin" 2>/dev/null
+"$TMP/golf2n" < "$TMP/z2.src" > "$TMP/z2.nbin" 2>/dev/null
 python3 boot/golfref.py < "$TMP/z2.src" > "$TMP/z2.rbin" 2>/dev/null
-cmp -s "$TMP/z2.sbin" "$TMP/z2.bin" && cmp -s "$TMP/z2.rbin" "$TMP/z2.bin" && [ "$(printf '%s' "$w12z2p" | gc)" = "614010" ] \
+cmp -s "$TMP/z2.sbin" "$TMP/z2.nbin" && cmp -s "$TMP/z2.rbin" "$TMP/z2.bin" && [ "$(printf '%s' "$w12z2p" | gc)" = "614010" ] \
   && ok "seed, golf2 and golfref emit the same bytes for a ⇡ / ⇣ program" || no "⇡⇣ three-way byte parity"
 [ "$(python3 tools/codepage.py decode < <(printf '%s' '\vinc\vdec' | python3 tools/codepage.py encode))" = "⇡⇣" ] \
   && [ "$(printf '%s' '⇡⇣' | python3 tools/codepage.py encode | od -An -tx1 | tr -d ' \n')" = "b9ba" ] \
@@ -5797,9 +5826,10 @@ W13ICASES
 printf '%s' '5⍳⟦3%⟧⍖⍕ 12 18ʘgṄ' | python3 tools/codepage.py encode > "$TMP/w13i/x.gb"
 python3 tools/golfprune.py "$TMP/pre.gb" "$TMP/w13i/x.gb" | cat - "$TMP/w13i/x.gb" > "$TMP/w13i/x.src"
 "$TMP/golf2" < "$TMP/w13i/x.src" > "$TMP/w13i/x.g"; "$TMP/seed" < "$TMP/w13i/x.src" > "$TMP/w13i/x.s"
+"$TMP/golf2n" < "$TMP/w13i/x.src" > "$TMP/w13i/x.n"
 python3 boot/golfref.py < "$TMP/w13i/x.src" > "$TMP/w13i/x.r"
 printf '%s' '5⍳⟦3%⟧⍖⍕ 12 18ʘgṄ' > "$TMP/w13i/x.golfj"; (cd "$TMP/w13i" && "$EXP/tools/golfc" -j x.golfj x)
-cmp -s "$TMP/w13i/x.g" "$TMP/w13i/x.s" && cmp -s "$TMP/w13i/x.g" "$TMP/w13i/x.r" && cmp -s "$TMP/w13i/x.g" "$TMP/w13i/x" \
+cmp -s "$TMP/w13i/x.n" "$TMP/w13i/x.s" && cmp -s "$TMP/w13i/x.g" "$TMP/w13i/x.r" && cmp -s "$TMP/w13i/x.g" "$TMP/w13i/x" \
   && [ "$("$TMP/w13i/x")" = "2 1 4 0 3 6" ] \
   && ok "seed, golf2 and golfref emit the same binary for a pruned prelude, and it is golfc's" || no "W13-I three-way parity"
 # -g maps the kept words only; a compile error still names the user's line.
@@ -6387,6 +6417,81 @@ while IFS= read -r w18l; do
   w18n=$((w18n+1))
 done < <(sed -n '/^### `‹spiral›` and the native kernels (W18)$/,/^### /p' REFERENCE.md | sed -n '/^```$/,/^```$/p' | grep -- '  ->  ')
 [ -z "$w18bad" ] && [ "$w18n" -ge 1 ] && ok "REFERENCE.md's W18 example prints what it says ($w18n)" || no "W18 examples:$w18bad"
+echo "W19: the optimizer — stack caching at emit time, in golf2 and golfref alike"
+# golf2 defers pushes it can name (constants, locals, variables, a result in
+# rax) and feeds them to the next template's pops; `-n` turns that off.  The
+# ladder above already requires golf2 -n == the seed on golf2.golf, and the
+# parity checks compare the seed with golf2n throughout.
+python3 - <<'PY' && ok "golf2's ‹pushkeys› table is mkblob2.PUSH_RAX_KEYS" || no "W19 push-rax key lists differ"
+import re, sys
+sys.path.insert(0, "tools"); import mkblob2
+src = open("self/golf2.golfj", encoding="utf-8").read()
+blk = src[src.index(":‹pushkeys›"):]; blk = blk[:blk.index("\n;")]
+keys = tuple(int(a) - 0x411100 for a in re.findall(r"^(\d+)!", blk, flags=re.M))
+assert keys == tuple(sorted(mkblob2.PUSH_RAX_KEYS)), (keys, mkblob2.PUSH_RAX_KEYS)
+PY
+if command -v objdump >/dev/null; then
+python3 - "$TMP" <<'PY' && ok "every push-rax template ends in push rax, holds no call and jumps nowhere past it" || no "W19 a PUSH_RAX_KEYS template is unsafe"
+import re, subprocess, sys
+sys.path.insert(0, "boot"); sys.path.insert(0, "tools"); import golfref, mkblob2
+for k in mkblob2.PUSH_RAX_KEYS:
+    t = bytes(golfref.TEMPLATES[chr(k)]); f = sys.argv[1] + "/w19.t"
+    open(f, "wb").write(t)
+    d = subprocess.run(["objdump", "-D", "-b", "binary", "-mi386:x86-64", f], capture_output=True, text=True).stdout
+    ins = [l for l in d.splitlines() if re.match(r"\s+[0-9a-f]+:\t", l)]
+    assert ins[-1].split("\t")[-1].strip() == "push   %rax" and int(ins[-1].split(":")[0], 16) == len(t) - 1, (hex(k), ins[-1])
+    assert not any("call" in l or "ret" in l for l in ins), hex(k)
+    for l in ins:
+        m = re.search(r"\tj\w+\s+0x([0-9a-f]+)", l)
+        assert not m or int(m.group(1), 16) < len(t) - 1 or int(m.group(1), 16) == len(t) - 1, (hex(k), l)
+        assert not m or int(m.group(1), 16) != len(t), (hex(k), l)
+PY
+else
+  ok "the push-rax template check needs objdump (not installed): skipped"
+fi
+w19enc(){ printf '%s' "$2" | python3 tools/codepage.py encode | "$1" 2>/dev/null | od -An -tx1 -v | tr -d ' \n'; }
+case "$(w19enc "$TMP/golf2" '5→x←x→y')" in
+  *48c7c00500000048890425c0034e00488b0425c0034e0048890425c8034e00*) ok "5→x←x→y: mov rax,5; mov [x],rax; mov rax,[x]; mov [y],rax — no push, no pop";;
+  *) no "W19 →/← through registers";; esac
+case "$(w19enc "$TMP/golf2" '⊡t⇒a⇐a⇐a﹢;')" in
+  *488b4500488b4d004801c8*) ok "⇐a⇐a﹢ is mov rax,[rbp]; mov rcx,[rbp]; add rax,rcx";;
+  *) no "W19 two locals into a binop: $(w19enc "$TMP/golf2" '⊡t⇒a⇐a⇐a﹢;')";; esac
+case "$(w19enc "$TMP/golf2" '⊡t⇒a⇐a3≪1﹢⇒a;')" in
+  *488b450048c1e0034881c00100000048894500*) ok "⇐a3≪1﹢⇒a is mov rax,[rbp]; shl rax,3; add rax,1; mov [rbp],rax";;
+  *) no "W19 immediates: $(w19enc "$TMP/golf2" '⊡t⇒a⇐a3≪1﹢⇒a;')";; esac
+case "$(w19enc "$TMP/golf2n" '5→x←x→y')" in
+  *68050000005848890425c0034e00488b0425c0034e00505848890425c8034e00*) ok "golf2 -n: 5→x←x→y keeps its pushes and pops";;
+  *) no "W19 -n bytes";; esac
+# The Golf kernels: `mknative.py --golf` writes a prelude with no machine code
+# at all (every ‹_nX› an alias of its Golf twin ‹_gX›).  It must compute what
+# the shipped prelude computes: the kernels' list words, input words, sort,
+# gather, hash, and the collector (walk, scan, sweep) on 800 MB of garbage.
+python3 tools/mknative.py --golf --out "$TMP/preg.golfj"
+python3 tools/codepage.py encode < "$TMP/preg.golfj" > "$TMP/preg.gb"; printf '\f' >> "$TMP/preg.gb"
+w19k(){ # w19k PRELUDE.gb INPUT PROG -> the program's output, compiled pruned with that prelude
+  printf '%s' "$3" | python3 tools/codepage.py encode > "$TMP/w19k.gb" \
+    && python3 tools/golfprune.py "$1" "$TMP/w19k.gb" > "$TMP/w19k.src" && cat "$TMP/w19k.gb" >> "$TMP/w19k.src" \
+    && "$TMP/golf2" < "$TMP/w19k.src" > "$TMP/w19k" 2>/dev/null && chmod +x "$TMP/w19k" && printf "$2" | "$TMP/w19k" 2>&1; }
+w19kbad=""; w19kn=0
+while IFS='|' read -r w19ki w19kp; do
+  w19ka=$(w19k "$TMP/pre.gb" "$w19ki" "$w19kp"); w19kg=$(w19k "$TMP/preg.gb" "$w19ki" "$w19kp")
+  [ -n "$w19ka" ] && [ "$w19ka" = "$w19kg" ] || w19kbad="$w19kbad [$w19kp: $w19ka / $w19kg]"
+  w19kn=$((w19kn+1))
+done <<'W19K'
+3 -1 4 1 -5 9 2 6 100000 -7\n|ℤ"⍋⍕"Ṁ Ṅ"Ṃ Ṅ"±⍕"²⍕"⊕⍕"⊖⍕"3≺ʘ?⍕"‹hash›Ṅ
+hello big   world\nsecond line\n|ℓ"‹words›≢Ṅ"“hel“⊃‹startswith›Ṅ ℓ‹words›⍕
+|5⍳5⍳1+≡⍕3⍳′⍳€3⍳′⍳€≡⍕3⍳′⍳€1+⍕5⍳2⌈⍕5⍳2⌊⍕3⍳3⍳-⍕3⍳3⍳*⍕
+|1000⍳1000⍳1+1-≣Ṅ1000⍳1000⍳²≣Ṅ300⍳⟦⍳≢⟧€∑Ṅ10⍳2*3⍳3*⊇⍕5⍳3⍳′⍳€⊇⍕
+|100000⍳0⟦_1000⍳∑+⟧⇤Ṅ
+|‹heapstats›_→n 100⍳⟦1000⍳≢⟧€_ ‹gc›‹heapstats›_←n-3<Ṅ32)5⍳→v ‹dict›"7 8⍳‹put›_→d 3⍳′+⊸→f 3⍳′⍳€ 300⍳⌫ ‹gc› ⍕ ←v⍕ ←d7‹get›⍕ 4←f⍎⍕
+W19K
+! grep -a -q '^:‹_n[a-z0-9]*›`' "$TMP/preg.golfj" && [ -z "$w19kbad" ] && [ "$w19kn" = 6 ] \
+  && ok "mknative.py --golf: a prelude with no machine code computes what the shipped one does ($w19kn programs, the collector included)" \
+  || no "W19 Golf kernels:$w19kbad"
+python3 boot/golfref.py < self/golf2.golf | cmp -s - "$TMP/golf2" \
+  && ok "golfref compiles golf2.golf to exactly golf2' (the optimizer on the biggest program there is)" || no "W19 golfref != golf2 on golf2.golf"
+python3 boot/golfref.py -n < self/golf2.golf | cmp -s - "$TMP/golf2s" \
+  && ok "golfref -n compiles golf2.golf to exactly the seed's golf2" || no "W19 golfref -n != seed on golf2.golf"
 echo "Resource registry (REGISTRY.md): op bytes, mnemonics and glyphs stay disjoint"
 python3 tools/codepage.py check \
   && ok "codepage invariants (bytes/mnemonics/glyphs)" || no "codepage invariants (bytes/mnemonics/glyphs)"
