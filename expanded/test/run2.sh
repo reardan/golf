@@ -1567,13 +1567,11 @@ nat = {}
 for m in re.finditer(rb":" + bytes([mkblob2.LNAME_BYTE]) + rb"(_n\w+)" + bytes([mkblob2.RNAME_BYTE]) + rb"`(\d+) ", b):
     e = m.end() + int(m.group(2)) + len(codepage.encode("⍎"))
     nat[m.group(1)] = b[m.start(1) + len(m.group(1)) + 1:e]
-# W19: a routine mknative.py writes as an alias of its Golf twin, `:‹_nX›‹_gX›;`,
-# gets the twin's body inline instead, when that body has no long name (‹_gA›'s `1`).
+# W19: a routine mknative.py writes as its Golf twin instead (`:‹_nA›1;`) gets
+# that body inline, when it is a plain one with no long name in it.
 L, R = bytes([mkblob2.LNAME_BYTE]), bytes([mkblob2.RNAME_BYTE])
-gbody = {m.group(1): m.group(2) for m in re.finditer(rb":" + L + rb"(_g\w+)" + R + rb"([^" + L + rb";]*);", b)}
-for m in re.finditer(rb":" + L + rb"(_n\w+)" + R + L + rb"(_g\w+)" + R + rb";", b):
-    if m.group(2) in gbody:
-        nat[m.group(1)] = gbody[m.group(2)]
+for m in re.finditer(rb":" + L + rb"(_n\w+)" + R + rb"([^" + L + rb";`]*);", b):
+    nat[m.group(1)] = m.group(2)
 out, i, skip = bytearray(), 0, False
 while i < len(b):
     c = b[i]
@@ -6440,7 +6438,7 @@ for k in mkblob2.PUSH_RAX_KEYS:
     d = subprocess.run(["objdump", "-D", "-b", "binary", "-mi386:x86-64", f], capture_output=True, text=True).stdout
     ins = [l for l in d.splitlines() if re.match(r"\s+[0-9a-f]+:\t", l)]
     assert ins[-1].split("\t")[-1].strip() == "push   %rax" and int(ins[-1].split(":")[0], 16) == len(t) - 1, (hex(k), ins[-1])
-    assert not any("call" in l or "ret" in l for l in ins), hex(k)
+    assert not any(l.split("\t")[-1].split()[0] in ("call", "callq", "ret", "retq") for l in ins), hex(k)   # syscall is fine
     for l in ins:
         m = re.search(r"\tj\w+\s+0x([0-9a-f]+)", l)
         assert not m or int(m.group(1), 16) < len(t) - 1 or int(m.group(1), 16) == len(t) - 1, (hex(k), l)

@@ -608,7 +608,7 @@ the golf2 fixpoint included. In order:
   control flow still sees the stack in memory. It is a single-pass emitter
   change (no IR), so the seed needed none: `golf2 -n` emits the old bytes,
   the selfcheck compares the seed with that, and the ladder grew the
-  golf2' == golf2'' rung. Every native routine got a Golf twin `‹_gX›`;
+  golf2' == golf2'' rung. Every native routine got a Golf twin `‹_gX›` (`lib/kernels.golfj`);
   timed with the optimizer, each twin alone still cost the 21 slow
   benchmarks 4–24%, so nineteen stay in machine code (`mknative.ASM_KEPT`),
   marked not preferred, and `A` lost its machine-code fast path.
@@ -731,7 +731,7 @@ allocations they need are in [`REGISTRY.md`](REGISTRY.md) §1.3, §2 and §3.1.
   `seed == golf2 -n` comparison catches the drift. The W19 optimizer is the
   exception: it lives in golf2 and `boot/golfref.py` only, off under `-n`.
 - Speed comes from the compiler and from Golf, not from machine code (W19).
-  `lib/native.asm` is kept but not preferred: every routine has a Golf twin,
+  `lib/native.asm` is kept but not preferred: every routine has a Golf twin in `lib/kernels.golfj`,
   and `tools/mknative.py` emits machine code only for those in `ASM_KEPT`.
 - Every new "dumb" op is an `A` row in `data/ops.tsv` and a `tpl` in
   `data/templates.txt` (and mirrored in `boot/golfref.py`, which reads the same

@@ -947,9 +947,10 @@ W19 (the optimizer) takes no runtime cells; its compiler-only state is at
 - `‹_g…›` (the prefix is reserved): the Golf twin of each native routine,
   `‹_gcp›` `‹_gscan›` `‹_gelt›` `‹_ghash›` `‹_gword›` `‹_gnl›` `‹_gwid›`
   `‹_gints›` `‹_gwalk›` `‹_gsweep›` `‹_gmm›` `‹_gpass›` `‹_ggat›` `‹_gwhere›`
-  `‹_gmax›` `‹_gmin›` `‹_gmap1›` `‹_gpre›` `‹_gdiff›` `‹_gA›`, in the prelude's
-  `GOLF KERNELS` section. `tools/mknative.py` makes `‹_nX›` an alias of
-  `‹_gX›` for each routine not in its `ASM_KEPT`.
+  `‹_gmax›` `‹_gmin›` `‹_gmap1›` `‹_gpre›` `‹_gdiff›` `‹_gA›`, in `lib/kernels.golfj`
+  (not part of the prelude as written). `tools/mknative.py` copies `‹_gX›`'s
+  definition into the NATIVE block, renamed `‹_nX›`, for each routine not in
+  its `ASM_KEPT`.
 - In `self/golf2.golfj` only (the compiler's own words and variables):
   `‹ro› ‹rw› ‹rc› ‹dk› ‹pushit› ‹oload› ‹oflush› ‹here› ‹odrop0› ‹ospill›
   ‹odefer› ‹ounder› ‹obinop› ‹oshop› ‹onext5› ‹oimm› ‹orcx› ‹opr› ‹ocount›

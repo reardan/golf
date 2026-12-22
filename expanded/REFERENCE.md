@@ -1748,10 +1748,11 @@ free. The words that now run natively:
 
 **Machine code is not the preferred way to make Golf fast (W19).** The
 routines above stay, but every one now has a Golf twin `‹_gX›` with the same
-stack effect, in the prelude's `GOLF KERNELS` section, and `tools/mknative.py`
+stack effect, in `lib/kernels.golfj`, and `tools/mknative.py`
 emits machine code only for the routines in its `ASM_KEPT` list: the ones
 whose Golf twin, compiled by the optimizer below, is still clearly slower.
-Every other `‹_nX›` is written as `:‹_nX›‹_gX›;` (since W19 that is `‹_nA›`:
+Every other `‹_nX›` is its Golf twin, copied into the NATIVE block under the
+name `‹_nX›` (since W19 that is `‹_nA›`:
 `A`'s own Golf body is as fast as its machine-code fast path was).
 `python3 tools/mknative.py --golf` writes a prelude with no machine code at
 all; `--asm` one with every routine in machine code. A new fast path should
