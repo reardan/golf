@@ -229,7 +229,7 @@ lower its number.
 | firstlast | 15 |
 | combsum | 16 |
 | jumpii | 21 |
-| rotate | 12 |
+| rotate | 11 |
 | maxsub | 8 |
 | spiral | 9 |
 | jump | 9 |
@@ -241,23 +241,23 @@ lower its number.
 | bsts | 14 |
 | consec | 13 |
 | gas | 17 |
-| wordbreak | 43 |
+| wordbreak | 22 |
 | rpn | 41 |
 | maxprod | 12 |
 | largest | 29 |
 | rob | 11 |
-| minsubarr | 21 |
+| minsubarr | 18 |
 | kth | 7 |
 | square | 28 |
 | squares | 20 |
 | lis | 18 |
 | cooldown | 28 |
 | partition | 14 |
-| charrep | 29 |
+| charrep | 27 |
 | nonoverlap | 23 |
 | arrows | 23 |
 | targetsum | 24 |
-| change | 23 |
+| change | 16 |
 | provinces | 17 |
 | subarrk | 22 |
 | palsubs | 44 |
@@ -268,7 +268,7 @@ lower its number.
 | validparens | 22 |
 | firstmiss | 11 |
 | wildcard | 35 |
-| minwindow | 52 |
+| minwindow | 20 |
 | histogram | 17 |
 | maxrect | 32 |
 | distinct | 25 |
@@ -281,9 +281,9 @@ lower its number.
 | smaller | 40 |
 | envelopes | 28 |
 | splitarr | 36 |
-| revpairs | 46 |
+| revpairs | 40 |
 
-Total 1927: the first twenty 161, the eighty after them 1,766 (P100 1,782, less 7 from W17's gather in `minwindow` and `wordbreak`, less 9 from W18's `ʘ⟲` in `spiral`).
+Total 1855: the first twenty 161, the eighty after them 1,694 (P100 1,782, less 7 from W17's gather in `minwindow` and `wordbreak`, less 9 from W18's `ʘ⟲` in `spiral`, less 72 from W20's rewrites of seven).
 The first twenty: the first ten 58 (115 before W16's rewrite, 177 before W15's,
 411 before W13-F's, 655 before W12-6's, 898 at the baseline above), the
 second ten 103 (124 before W16, 326 before W15).
@@ -331,7 +331,8 @@ others:
   extended. The predicate takes a prefix `p`: `p+i` all distinct (`"+⍸Ḍ`)
   and `p-i` all distinct (`\\-⍸Ḍ`), both zero for true, `|` joins them. `≢`
   counts the full boards. Before W16 it was a 56-byte bitmask recursion
-  (0.02 s against 1.3 s now).
+  (0.02 s against 1.3 s now). Since W20 that recursion is kept as the fast
+  form, `golf/fast/queens.golfj` (see "Shortest and fastest").
 
 The second ten:
 
@@ -754,3 +755,67 @@ an old intermittent crash: the W18 build of `balloons` and `ladder`
 segfaulted in 1 run of 12 (exit 139); the W19 build did not crash in 12 runs
 of each of the 21, but the cause (it predates W19) is not found yet.
 
+
+## W20: no brute force left (2026-12-22)
+
+Five solutions used a worse algorithm than Python's because the right one
+cost too many bytes: `charrep` (each letter separately, O(26n)), `minwindow`
+(each distinct letter of `t` separately), `wordbreak` (every word tried at
+every position), `revpairs` (a binary search per element, O(n log² n)) and
+`queens` (the pruned permutation search, which tests a whole prefix at every
+node). `combsum` and `change` also joined their rows with a quadratic `⧺⍁`.
+W20 added four library words (REFERENCE, "Algorithms instead of brute
+force"): a vector `‹bisect›`, a one-pass `⧺⍁`, `‹matches›` `ʘ*` (a trie) and
+`‹cover›` `ʘ~` (the two-pointer window). With them the right algorithm is
+also the short one:
+
+| problem | before | W20 | bytes | algorithm now |
+|---|---|---|---|---|
+| `wordbreak` | `②ʘW→w①≢⊕0⟦"←w\\20⍳+①≢⊖⌊①\\⊇⟦\\ʘB⟧⊸⌿≢€+⟧ʘ>ʘ$0≺ṭ` | `①②ʘWʘ*"≢0⟦&&⊇+⟧ʘ>ʘ$0≺ṭ` | 43 → 22 | BFS over positions, neighbours from the trie |
+| `minwindow` | `②ĊḲ⟦"①≡"→e+⍀±\\②≡ʘ?①≢+±←eʘ?⧺\\⊇⟧€⌊⍁"ℑ\\-ʘ0→r←r⊇①←r⊕↑\\↓⊐` | `①②ʘ~"ℑ\\-ʘ0\\&⊇①⟲⊕↑\\↓⊐` | 52 → 20 | two pointers, O(n) |
+| `charrep` | `②①ʀ±⧺"⧺②ĊḲ⟦&-ʘ?"①⊕↓\\-Ṁ⟧€Ṁ⊖②≢⌊` | `②ʘV"②\\⊇②≢*+ℑ-"①⊕+ʘbℑ-Ṁ①+②≢⌊` | 29 → 27 | positions by letter as one ascending key list (`g - i + c·n`), every window in one merging `ʘb` |
+| `revpairs` | `…b⊗⍋⇒sa⟦s\\ʘb⟧€∑+;r` | `…b⊗⍋a⍋ʘb∑+;r` | 46 → 40 | merge counting, O(n log n) |
+| `minsubarr` | `+⍀"0⊇&+⟦&\\ʘb⟧€&≢%ℑ-⊓⍁` | `+⍀"0⊇&+&\\ʘb&≢%ℑ-⊓⍁` | 21 → 18 | one merging `ʘb`, O(n) |
+| `change` | `⍘ʀ0≡⟦ʘ%+⍀‹flatten›⟧⇤ʘ$±` | `⍘ʀ0≡⟦ʘ%+⍀⧺⍁⟧⇤ʘ$±` | 23 → 16 | the same DP, one-pass join |
+| `rotate` | `"ℓʘW≢ʘ%ʘr\\⍕⇤` | `"ℓʘW≢ʘ%ʘr⧺⍁` | 12 → 11 | the same, one-pass join |
+
+`queens` is the one problem where the shortest solution is still a search
+that a better algorithm beats by far. Both forms are kept: the solution is
+the shortest one, and `golf/fast/queens.golfj` is the fastest (the W15
+bitmask recursion). `bench.sh` times the fast form and prints the shortest
+one's time after the row, and `check.sh` and the gate check both forms.
+
+### Shortest and fastest
+
+| problem | shortest bytes | fast bytes | shortest s | fast s | Python s |
+|---|---|---|---|---|---|
+| `queens` | 14 | 56 | 0.896 | 0.021 | 0.240 |
+
+Best of 3 wall seconds on the full inputs (`gen.py 1 in`), in one session.
+"main" is the tree before W20, with its solutions:
+
+| problem | main | W20 | Python |
+|---|---|---|---|
+| `queens` | 0.896 | 0.021 (fast form) | 0.240 |
+| `wordbreak` | 0.297 | 0.037 | 0.186 |
+| `charrep` | 0.284 | 0.033 | 0.125 |
+| `minwindow` | 0.284 | 0.029 | 0.261 |
+| `revpairs` | crash | 0.594 | 0.921 |
+| `minsubarr` | 0.227 | 0.118 | 0.680 |
+| `change` | 0.032 | 0.026 | 0.140 |
+| `combsum` | 0.053 | 0.035 | 0.157 |
+| `rotate` | 0.076 | 0.095 | 0.464 |
+| `ladder` | crash | 1.141 | 1.800 |
+
+All of these now beat Python. `rotate` is within the box's noise (0.077
+to 0.107 s across runs for both builds). `ladder` changed no byte but joins its
+neighbour lists with `⧺⍁`.
+
+**The crash.** On this box `main` segfaulted on every run of `revpairs` and
+`ladder`. That is W18's "1 run in 12" crash, made certain by this heap
+layout. An input int that pointed 4 bytes past the start of a list mapped
+to that list's bit in the collector's block-start bitmap, so the collector
+took the misaligned address for the start of a block and scanned a garbage
+length off the heap. With the fix, the old `revpairs` solution takes 0.66 s here
+and the new one 0.51 to 0.59 s. The 0.12 s that W18 and W19 measured could not be
+reproduced on this box, where `main` crashes instead.

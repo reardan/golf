@@ -3,3 +3,4 @@ Golf (80 bytes): `⊡m⎕ʘW⍘\\⍘"≢⇒l⇒e\\⍆⇒v⟦lʘd\\v\\⊇0+\\0⍈
 Timing: `full  golf 1.575s  py 1.091s  OK` (100k random 6-letter words over 10 letters).
 Gaps: no BFS over words / "neighbours by wildcard" word, so the grouping is spelled out; locals in a wrapping `⊡` word are used only because bare locals are 1 byte where globals are 2.
 Bug: `⎕` followed by `①` or `②` segfaults for some input sizes. Repro: `⎕①≢` on `python3 -c "print('a'*100000)"` (rc 139; 90000 and 110000 work, the band is roughly 95k–102k bytes); `ℓℓℓ①≢` on the same input works. Worked around by taking beginWord/endWord from `⎕ʘW` instead of `①`/`②`.
+W20: no byte changed. The neighbour lists are joined with `⧺⍁`, now one pass. Full: golf 1.141 s, py 1.800 s. Before W20 the collector's misaligned-pointer bug crashed every run on this box.

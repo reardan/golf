@@ -3783,8 +3783,9 @@ cmp -s "$TMP/a7.sbin" "$TMP/a7.nbin" && cmp -s "$TMP/a7.rbin" "$TMP/a7.bin" && [
 [ "$(python3 tools/codepage.py decode < <(printf '%s' '\else' | python3 tools/codepage.py encode))" = "⋄" ] \
   && ok "\\else encodes to 0xB8 and decodes as ⋄" || no "⋄ code page"
 # bench/leetcode/golf/queens.golfj's column loop is a {c⋄body} since W12-A7.
-# (W16 rewrote the bench solution with ⍥; its W15 bitmask form is kept here.)
-printf '%s\n' '⊡s⇒r⇒l⇒cc0≡±lr|~c$⇒v{v0≡⋄v⊥"v=⇒v"c=\\"l|⊗\\r|⊘s+};∑1\\≪⊖0"s' > "$TMP/a7q.golfj"
+# (W16 rewrote the bench solution with ⍥; its W15 bitmask form is, since W20,
+# the problem's fast form, bench/leetcode/golf/fast/queens.golfj.)
+cp bench/leetcode/golf/fast/queens.golfj "$TMP/a7q.golfj"
 w12a7q=""; grep -q '⋄' "$TMP/a7q.golfj" || w12a7q=" [no ⋄]"
 "$EXP/tools/golfc" -j "$TMP/a7q.golfj" "$TMP/a7q" > /dev/null 2>&1 || w12a7q="$w12a7q [compile]"
 for w12a7n in 1 2 3 4 5 6 7 8; do
@@ -4212,6 +4213,27 @@ done < <(sed -n '/^### Byte ceilings$/,/^### /p' "$w12o4L/README.md" | sed -n 's
 [ "$w12o4n" = 100 ] && [ -z "$w12o4bad" ] \
   && ok "the 100 LeetCode solutions give Python's answers on tiny inputs, each within its README byte ceiling" \
   || no "W12-O4 leetcode ($w12o4n problems):$w12o4bad"
+# W20: a problem whose shortest solution uses a slower algorithm keeps a fast
+# form beside it, golf/fast/<name>.golfj (no byte ceiling); each one is a
+# README problem, is listed in README's "Shortest and fastest" table, and gives
+# Python's answers on the same inputs.
+w12o4bad=""; w12o4n=0
+for w12o4f in "$w12o4L"/golf/fast/*.golfj; do
+  w12o4p=$(basename "$w12o4f" .golfj); w12o4n=$((w12o4n+1))
+  sed -n '/^### Byte ceilings$/,/^### /p' "$w12o4L/README.md" | grep -q "^| $w12o4p | [0-9]* |$" || w12o4bad="$w12o4bad [$w12o4p: not a problem]"
+  grep -q "^| \`$w12o4p\` | [0-9]* | [0-9]* |" "$w12o4L/README.md" || w12o4bad="$w12o4bad [$w12o4p: not in the table]"
+  python3 tools/codepage.py encode < "$w12o4f" > "$TMP/lc.gb"
+  cat "$TMP/pre.gb" "$TMP/lc.gb" | "$TMP/golf2" > "$TMP/lcbin" 2>/dev/null; chmod +x "$TMP/lcbin"
+  for w12o4i in "$w12o4D/$w12o4p".txt "$w12o4D/$w12o4p"[0-9].txt "$w12o4D/$w12o4p"[0-9][0-9].txt; do
+    [ -f "$w12o4i" ] || continue
+    [ "$("$TMP/lcbin" < "$w12o4i" 2>&1 | tr -s ' \n' '  ' | sed 's/ *$//')" \
+      = "$(python3 "$w12o4L/py/$w12o4p.py" < "$w12o4i" | tr -s ' \n' '  ' | sed 's/ *$//')" ] \
+      || w12o4bad="$w12o4bad [$w12o4p fast: wrong answer on $(basename "$w12o4i")]"
+  done
+done
+[ "$w12o4n" -ge 1 ] && [ -z "$w12o4bad" ] \
+  && ok "the $w12o4n fast forms (golf/fast/) give Python's answers and are listed in README" \
+  || no "W12-O4 fast forms ($w12o4n):$w12o4bad"
 # === W12-Z1 ===
 echo "W12-Z1: one-byte aliases ℤ ⎕ ⏎ Ḋ Ġ Ṗ Ḳ Ḃ Ṿ (0xDB-0xE3) of the hottest long names"
 # Each alias is a prelude word whose whole body is a call of its long name.
@@ -6490,6 +6512,53 @@ python3 boot/golfref.py < self/golf2.golf | cmp -s - "$TMP/golf2" \
   && ok "golfref compiles golf2.golf to exactly golf2' (the optimizer on the biggest program there is)" || no "W19 golfref != golf2 on golf2.golf"
 python3 boot/golfref.py -n < self/golf2.golf | cmp -s - "$TMP/golf2s" \
   && ok "golfref -n compiles golf2.golf to exactly the seed's golf2" || no "W19 golfref -n != seed on golf2.golf"
+# === W20 ===
+echo "W20: no brute force — vector ‹bisect›, a one-pass ⧺⍁, ‹matches› ʘ*, ‹cover› ʘ~, the collector's misaligned pointer"
+# ‹bisect› with a list of needles: lower bounds, merged while they ascend,
+# binary-searched otherwise; empty on either side; the scalar form unchanged.
+[ "$(gin '10⍳2* 7⍳3* ʘb⍕ 10⍳2* 7⍳3*⌽ ʘb⍕ 0⍳ 3⍳ʘb⍕ 3⍳ 0⍳ʘb⍕ 10⍳2* 9ʘb Ṅ' < /dev/null)" = "0 2 3 5 6 8 9 9 8 6 5 3 2 0 0 0 0 5" ] \
+  && ok "‹bisect› ʘb with a list of needles: ascending, descending, empty list, empty needles; an int needle as before" || no "W20 vector bisect"
+# Random lists against Python's bisect_left: sorted needles (the merge) and
+# shuffled ones (the gallop restarts), with negatives and duplicates.
+w20bad=""
+for w20s in 1 2 3; do
+  python3 - "$w20s" > "$TMP/w20b.txt" <<'PY'
+import random, sys, bisect
+R = random.Random(int(sys.argv[1])); n = R.randint(0, 3000); m = R.randint(0, 3000)
+l = sorted(R.randint(-10**6, 10**6) for _ in range(n)); x = [R.randint(-1100000, 1100000) for _ in range(m)]
+if sys.argv[1] == '2': x.sort()
+print(' '.join(map(str, l))); print(' '.join(map(str, x)))
+print(' '.join(str(bisect.bisect_left(l, v)) for v in x))
+PY
+  [ "$(head -2 "$TMP/w20b.txt" | gin '①②ʘb⍕' | sed 's/ *$//')" = "$(sed -n 3p "$TMP/w20b.txt")" ] || w20bad="$w20bad [seed $w20s]"
+done
+[ -z "$w20bad" ] && ok "vector ‹bisect› equals Python's bisect_left on random sorted and shuffled needles" || no "W20 bisect random:$w20bad"
+# ⍁ with ⧺ joins in one pass: the same list as the fold (and the same
+# error for a non-list), the text mark kept only when every row has it, and
+# 3000 rows of 1000 in well under a second (the fold re-copied the prefix).
+[ "$(gin '4⍳⟦⊕⍳⟧€⧺⍁⍕ 4⍳⟦⊕⍳⟧€⟦⧺⟧⍁⍕ 1⍳⟦⊕⍳⟧€⧺⍁⍕' < /dev/null)" = "0 0 1 0 1 2 0 1 2 3 0 0 1 0 1 2 0 1 2 3 0 " ] \
+  && [ "$(printf 'ab\n' | gin 'ℓ"3⍳⟦_&⟧€⧺⍁')" = "ababab" ] \
+  && [ "$(printf 'ab\n' | gin '1⍳⟦_ℓ⟧€ 1⍳⟦_2⍳⟧€⧺⧺⍁')" = "97 98 0 1 " ] \
+  && [ "$(gin '3⍳⧺⍁' < /dev/null 2>&1)" = "$(gin '3⍳⟦⧺⟧⍁' < /dev/null 2>&1)" ] \
+  && [ "$(printf '%s' '3000⍳⟦_1000⍳⟧€⧺⍁≢Ṅ' | python3 tools/codepage.py encode | cat "$TMP/pre.gb" - | "$TMP/golf2" > "$TMP/w20j" 2>/dev/null; chmod +x "$TMP/w20j"; timeout 5 "$TMP/w20j" < /dev/null)" = "3000000" ] \
+  && ok "⧺⍁ joins in one pass: the fold's list, its text mark and its error; 3M cells at once" || no "W20 ⧺⍁ join"
+# ‹matches›: for each position of s (and one past it), the lengths of the
+# words found there, ascending; an empty word never matches; a code past 255
+# in a word is an error.
+[ "$(gin '“abcab“⊃ “ab b abc ca“⊃ʘW ʘ*⟦⍕“|“🗲⟧€_' < /dev/null)" = "2 3 |1 |2 |2 |1 ||" ] \
+  && [ "$(gin '“ab“⊃ 1⍳⟦_0⍳⟧€ ʘ*⟦≢Ṅ⟧€_' < /dev/null)" = "000" ] \
+  && [ "$(gin '“ab“⊃ 1⍳⟦_2⍳300+⟧€ ʘ*' < /dev/null 2>&1)" = "GOLF: matches: code out of range" ] \
+  && ok "‹matches› ʘ*: every word at every position (≢s + 1 lists), the empty word, a code out of range" || no "W20 matches"
+# ‹cover›: the largest start of a window ending at each r that holds t, or
+# -1-≢s; an empty t gives r+1; a code out of range is an error.
+[ "$(gin '“ADOBECODEBANC“⊃“ABC“⊃ʘ~⍕ “aa“⊃“aaa“⊃ʘ~⍕ “ab“⊃0⍳ʘ~⍕' < /dev/null)" = "-14 -14 -14 -14 -14 0 0 0 0 0 5 5 9 -3 -3 1 2 " ] \
+  && [ "$(gin '“ab“⊃ 1⍳⟦_2⍳300+⟧€ ʘ~' < /dev/null 2>&1)" = "GOLF: cover: code out of range" ] \
+  && ok "‹cover› ʘ~: the minimum-window starts, no window, an empty t, a code out of range" || no "W20 cover"
+# The collector: an int that is a block's address plus 4 sits on the stack
+# through a collection.  Before W20 ‹_17_find› took it for the block's start
+# and the mark scan read a garbage capacity and ran off the heap (SIGSEGV).
+[ "$(gin '100⍳"16≪16>4+‹gc›_≢Ṅ' < /dev/null 2>&1)" = "100" ] \
+  && ok "a misaligned pointer into a list survives ‹gc› (it is an interior pointer, not a block start)" || no "W20 gc misaligned pointer"
 echo "Resource registry (REGISTRY.md): op bytes, mnemonics and glyphs stay disjoint"
 python3 tools/codepage.py check \
   && ok "codepage invariants (bytes/mnemonics/glyphs)" || no "codepage invariants (bytes/mnemonics/glyphs)"
