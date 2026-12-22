@@ -30,16 +30,19 @@ bootstrap ladder: the frozen minimal compiler (v1) compiles the expanded
 compiler's seed, which then self-hosts.
 
 ```
-v1c --> seed --> golf2 --> golf2' --> your v2 programs
- ^               ^^^^^^^^^^^^^^^^
- |               fixpoint: golf2 == golf2'
+v1c --> seed --> golf2 --> golf2' --> golf2'' ; golf2' --> your v2 programs
+ ^                          ^^^^^^^^^^^^^^^^^^
+ |                          fixpoint: golf2' == golf2''
  pinned release binary (SEEDS)
 ```
 
 The compiler's logic is written in **v2 GOLF** (`expanded/self/golf2.golfj` —
 named variables, one op per line), so the last rung is a true self-hosting
 fixpoint: golf2 compiles its own source back to itself, byte for byte, and
-**golf2 == golf2'** gates the build.
+**golf2' == golf2''** gates the build. (golf2 optimizes the code it emits
+since W19 and the seed does not, so the seed-built golf2 is the unoptimized
+build and the fixpoint sits one rung up; `golf2 -n` still emits exactly the
+seed's bytes.)
 
 `self/seed.golf` is the bootstrap rung only: the same compiler written in v1
 GOLF (hand-edited as `self/seed.golfv1`), so that `v1c` — which has never heard
@@ -47,8 +50,8 @@ of v2 — can build something able to
 compile `golf2.golf`. v1c carries *v1's* template blob and so emits different
 code, but that divergence stops at the v1c→seed rung; `seed` is only ever used to
 produce golf2. That the two source forms really are one compiler is gated
-separately, by `expanded/test/selfcheck.sh`: `seed` and `golf2` must emit
-byte-identical binaries for every input.
+separately, by `expanded/test/selfcheck.sh`: `seed` and `golf2 -n` (golf2 with
+its optimizer off) must emit byte-identical binaries for every input.
 
 A **Jelly-style** language: operators are single bytes from the full 0..255
 space, shown as glyphs; `tools/codepage.py` converts glyph/mnemonic source ⇄ raw
@@ -88,7 +91,7 @@ now, all while the compiler keeps self-hosting to a byte-identical fixpoint:
   the Python originals rather than replacing them, and `test/gtools.sh` requires
   byte-identical output over the repo's real sources. `mkblob | encode |
   mkgolf2` regenerates the compiler's own source with no Python in the pipeline,
-  and that source still reaches the `golf2 == golf2'` fixpoint. The code page
+  and that source still reaches the `golf2' == golf2''` fixpoint. The code page
   and the template blob are source data (`expanded/data/ops.tsv`,
   `expanded/data/templates.txt`), and `tables` builds every table output from
   them — both compiler sources included — byte for byte with the Python.
@@ -174,7 +177,7 @@ result:
 GOLF_V1C=/path/to/v1c bash test/run2.sh
 ```
 
-`bash test/run2.sh` is **1044 assertions green**, the fixpoint included. Every
+`bash test/run2.sh` is **1055 assertions green**, the fixpoint included. Every
 number quoted in this README and in `expanded/DESIGN.md` — atom count, artifact
 sizes, this assertion count — is itself asserted by that suite, so a doc that
 drifts out of date fails the build instead of lying quietly.

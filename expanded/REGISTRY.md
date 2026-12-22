@@ -669,7 +669,10 @@ both forms are given here and the decimal is the one you type.
 | `m+208`…`m+244` | 4260048–4260084 | **W16-A**, in the **seed** only: derived verbs and block locals (§3.6) | shipped (W16-A) |
 | `m+248` | 4260088 | **first free compiler scratch** | free |
 | `m+2048`–`m+4095` | 0x410800–0x410FFF | **RETIRED** (W10-A) — v1's dictionary (`m+2048 + 4*name`; M2 ran its long names into `m+3072`…). Neither `golf2` nor `seed` touches it any more (v1c, a frozen binary, still uses it in its own process); do not encroach anyway, it is what v1 documents | free |
-| `m+4096`–`0x42FFFF` | 0x411000 | **RETIRED** (W11-1E) — the compilers' old output buffer (64 KB, to `0x420FFF`); it moved to `0x494000` below so a program may be 192 KB. Free in the compiler's process; part of a big program's image in a compiled one | free |
+| `m+4096`–`0x42FFFF` | 0x411000 | **RETIRED** (W11-1E) — the compilers' old output buffer (64 KB, to `0x420FFF`); it moved to `0x494000` below so a program may be 192 KB. Free in the compiler's process; part of a big program's image in a compiled one (W19 takes its first 520 bytes, 0x411000–0x411207, for the optimizer: rows below) | free |
+| `0x411000`–`0x41103F` | 4263936–4263999 | **W19 optimizer state, golf2 only, compiler-only**: the deferred pushes `D`, item `i` (0–3) a 4-byte kind at `0x411000 + 16i` (1 rax, 2 imm32, 3 local `[rbp+d]`, 4 cell `[a32]`) and its 4-byte value at `+8` (`self/golf2.golfj` "The optimizer") | shipped (W19) |
+| `0x411100`–`0x4111FF` | 4264192–4264447 | **W19**, golf2 only: the push-rax key table, byte `k` is 1 when op `k`'s template ends in a real `push rax` and holds no call (`mkblob2.PUSH_RAX_KEYS`; `‹pushkeys›` fills it at startup) | shipped (W19) |
+| `0x411200`–`0x411207` | 4264448–4264455 | **W19**, golf2 only: `→` and `⇒` stage their 5 template bytes here for the optimizer | shipped (W19) |
 | `0x430000`–`0x43FFFF` | 4390912– | **RETIRED** (W10-A) — M2's long-name region (the 256-name table and its heads), moved up below. W11-0 re-allocated parts of it (next three rows); the rest stays free | free |
 | `0x430000`–`0x431FFF` | 4390912–4399103 | **W11-1C output buffer**, 8192 bytes, compiled programs only: `Ṅ ⍕ ␤ 🗲 ⊐` (and `‹fmt›`-based printers) append here; the pending-byte count is `0x4F0980` below. BSS, so untouched it costs no RAM | shipped (W11-1C) |
 | `0x432000`–`0x437DFF` | 4399104–4423167 | free (headroom, e.g. if 1C's buffer grows), but for the 64-byte task blocks of §3.4–3.5 and W16-A's `0x434000`–`0x43683F` (link cells and the `①` `②` cells, §3.6) | free |
@@ -935,6 +938,26 @@ cells its Golf caller already used. It adds long names only:
 - `‹_12p3_go›` `‹_12p3_eq›` `‹_12p3_lleq›` `‹_12p3_lieq›` `‹_12p3_ileq›` (the
   one elementwise loop and the native `≡` on lists), `‹_hl›` (list hash).
 - `‹spiral›` and its digraph `‹_dgAF›` (`ʘ⟲`, `BD AF`).
+
+### 3.9 W19 names
+
+W19 (the optimizer) takes no runtime cells; its compiler-only state is at
+`0x411000` (§3, the table above). It adds long names only:
+
+- `‹_g…›` (the prefix is reserved): the Golf twin of each native routine,
+  `‹_gcp›` `‹_gscan›` `‹_gelt›` `‹_ghash›` `‹_gword›` `‹_gnl›` `‹_gwid›`
+  `‹_gints›` `‹_gwalk›` `‹_gsweep›` `‹_gmm›` `‹_gpass›` `‹_ggat›` `‹_gwhere›`
+  `‹_gmax›` `‹_gmin›` `‹_gmap1›` `‹_gpre›` `‹_gdiff›` `‹_gA›`, in `lib/kernels.golfj`
+  (not part of the prelude as written). `tools/mknative.py` copies `‹_gX›`'s
+  definition into the NATIVE block, renamed `‹_nX›`, for each routine not in
+  its `ASM_KEPT`.
+- In `self/golf2.golfj` only (the compiler's own words and variables):
+  `‹ro› ‹rw› ‹rc› ‹dk› ‹pushit› ‹oload› ‹oflush› ‹here› ‹odrop0› ‹ospill›
+  ‹odefer› ‹ounder› ‹obinop› ‹oshop› ‹onext5› ‹oimm› ‹orcx› ‹opr› ‹ocount›
+  ‹opops› ‹odup› ‹oemit› ‹pushkeys› ‹otpl› ‹ocond› ‹flag›`, and the state
+  `‹nd› ‹opt›` with the scratch `‹ok› ‹ov› ‹oit› ‹or› ‹oi› ‹ob› ‹on› ‹okey›
+  ‹obk› ‹osk› ‹ov2› ‹oreg› ‹ox› ‹ocnt› ‹otop› ‹ofr› ‹oj› ‹oidx› ‹oa› ‹okb›
+  ‹ospn› ‹ospk› ‹ospi› ‹ospd›`.
 
 ---
 

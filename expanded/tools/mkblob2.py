@@ -543,6 +543,14 @@ ADVERBS = _RECORDS[6]                 # data/templates.txt `rec 06`
 UNQUOTED = _RECORDS[7]                # data/templates.txt `rec 07`
 ADVERB_KEY = 6      # blob record keys: control bytes, never an op, so `f`
 UNQUOTED_KEY = 7    # finds these two only when asked by number
+# W19: the op bytes whose template ENDS with a lone `push rax` (0x50) that
+# nothing inside the template jumps to or measures past: the compiler's
+# optimizer leaves that push off and keeps the value in rax for the next op
+# (self/golf2.golfj "The optimizer", boot/golfref.py).  A template with a
+# call (the polymorphic hooks skip a fixed number of bytes past their call)
+# is never listed.  self/golf2.golfj spells the same list in ‹pushkeys›, and
+# test/run2.sh checks that the two agree and that each one really ends so.
+PUSH_RAX_KEYS = (0x3C, 0x3F, 0x40, 0x7E, 0x86, 0x93, 0x94, 0x95, 0x96, 0xA4, 0xA6, 0xA7, 0xAE)
 DIGRAPH_BYTE = _C["dig"] # ʘB  W13-B (S6): compiles exactly as the long name ‹_dgHH› (HH = B in upper-case hex); no memory
 # W16-A: ① / ② compile as a call to the prelude's ‹_in1› / ‹_in2› (like a
 # literal: never quoted, never a chain link), and set the immediate of the

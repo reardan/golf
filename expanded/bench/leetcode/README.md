@@ -703,3 +703,54 @@ The collector's heap walk, mark scan and sweep are native too, which is most
 of why `rpn`, `roman`, `dedup` and `ladder` got back what W17's first
 collection cost them.
 
+## W19: the speed from the compiler, not from machine code (2026-12-22)
+
+W18's speed came from hand-written assembly in the prelude. W19 gets it from
+the compiler instead: golf2 now caches the top of the data stack while it
+emits code (REFERENCE "The optimizer"), so constants, locals, variables and
+template results go straight into the registers the next op pops into, and
+`push`/`pop` pairs disappear. No solution changed by a byte; every check
+still passes. Each native routine also got a Golf twin (REFERENCE, "the
+native kernels"); with the optimizer each twin alone still cost these 21
+problems 4% to 24%, so nineteen routines stay in machine code, marked not
+preferred, and `A`'s fast path went back to Golf.
+
+Best of 5 wall seconds on the full inputs, all columns in one session (this
+container ran about 20% slower than W18's, so compare across a row, not with
+the W18 table above). W18 is this tree built with `golf2 -n` and every routine
+in machine code; W19 is what `tools/golfc` builds now; the next column is W19
+with `mknative.py --golf`, no machine code at all.
+
+| problem | W18 | W19 | W19, no machine code | Python |
+|---|---|---|---|---|
+| `spiral` | 0.043 | 0.026 | 0.032 | 0.087 |
+| `revpairs` | 0.164 | 0.120 | 0.162 | 0.819 |
+| `balloons` | 0.236 | 0.226 | 0.310 | 0.258 |
+| `median` | 0.069 | 0.065 | 0.126 | 0.154 |
+| `anagram` | 0.168 | 0.138 | 0.183 | 0.144 |
+| `longpal` | 0.204 | 0.177 | 0.279 | 0.161 |
+| `firstuniq` | 0.168 | 0.116 | 0.148 | 0.158 |
+| `provinces` | 0.153 | 0.148 | 0.216 | 0.230 |
+| `plusone` | 0.159 | 0.113 | 0.124 | 0.174 |
+| `dedup` | 0.308 | 0.218 | 0.255 | 0.265 |
+| `dupe` | 0.448 | 0.249 | 0.312 | 0.303 |
+| `majority` | 0.361 | 0.247 | 0.303 | 0.215 |
+| `water` | 0.344 | 0.237 | 0.313 | 0.329 |
+| `rpn` | 0.288 | 0.246 | 0.297 | 0.293 |
+| `minwindow` | 0.393 | 0.337 | 0.537 | 0.303 |
+| `charrep` | 0.317 | 0.321 | 0.472 | 0.118 |
+| `largest` | 0.383 | 0.305 | 0.355 | 0.349 |
+| `lastword` | 0.269 | 0.298 | 0.455 | 0.141 |
+| `roman` | 0.446 | 0.344 | 0.398 | 0.147 |
+| `wordbreak` | 0.521 | 0.328 | 0.426 | 0.200 |
+| `ladder` | 1.591 | 1.270 | 1.542 | 0.781 |
+| **21** | **7.03** | **5.53** | **7.24** | **5.63** |
+
+W19 takes 21% off the total and beats Python on 13 of the 21. Without any
+machine code the total (7.24 s) is within 3% of W18 with all of it (7.03 s):
+on these problems the optimizer makes up for the assembly, and the nineteen
+routines kept save another 24% on top. The run also showed
+an old intermittent crash: the W18 build of `balloons` and `ladder`
+segfaulted in 1 run of 12 (exit 139); the W19 build did not crash in 12 runs
+of each of the 21, but the cause (it predates W19) is not found yet.
+

@@ -102,11 +102,14 @@ ensure_seed v1c && ok "v1c (pinned release binary, ../SEEDS)" || { no "v1c unava
 # Everything below compares golf2 (logic in v2 GOLF) against seed (the same
 # logic in v1 GOLF) on real inputs.  Behaviour first (does the compiled program
 # do the right thing), then the much stronger claim: the two compilers emit the
-# SAME BYTES.
+# SAME BYTES.  W19: golf2 optimizes and the seed does not, so the bytes are
+# compared with `golf2 -n` (the optimizer off: exactly the pre-W19 output);
+# the optimized build of each program (opt.<name>) must behave the same.
 # --------------------------------------------------------------------------
 both(){ # both <name> <source file> — compile with each compiler, require identity
   "$TMP/seed"  < "$2" > "$TMP/old.$1" 2>/dev/null; chmod +x "$TMP/old.$1"
-  "$TMP/golf2" < "$2" > "$TMP/new.$1" 2>/dev/null; chmod +x "$TMP/new.$1"
+  "$TMP/golf2" -n < "$2" > "$TMP/new.$1" 2>/dev/null; chmod +x "$TMP/new.$1"
+  "$TMP/golf2" < "$2" > "$TMP/opt.$1" 2>/dev/null; chmod +x "$TMP/opt.$1"
 }
 
 echo "The v2-GOLF compiler still compiles all of v1"
@@ -197,7 +200,8 @@ printf '%s' '⊜‹pt›‹x›‹y›;:‹n2›"‹pt-x›²\\‹pt-y›²+;' |
 printf '%s' ':‹fy›‹q-b›;⎘“rpt.g2“⊜q a ‹b›;3 4‹pt›‹n2›Ṅ7 8q9‹set-q-a›"‹fy›\\‹q-a›+Ṅ7→‹v›←‹v›Ṅ' \
   | python3 tools/codepage.py encode | cat "$TMP/pre.gb" - > "$TMP/src.records"
 ( cd "$TMP/rec" && "$TMP/seed" < "$TMP/src.records" > "$TMP/old.records" 2>/dev/null; chmod +x "$TMP/old.records"
-  "$TMP/golf2" < "$TMP/src.records" > "$TMP/new.records" 2>/dev/null; chmod +x "$TMP/new.records" )
+  "$TMP/golf2" -n < "$TMP/src.records" > "$TMP/new.records" 2>/dev/null; chmod +x "$TMP/new.records"
+  "$TMP/golf2" < "$TMP/src.records" > "$TMP/opt.records" 2>/dev/null; chmod +x "$TMP/opt.records" )
 [ "$("$TMP/new.records" 2>/dev/null)" = "25177" ] \
   && ok "prelude + records and a vendor/ include run (W11-4A)" || no "records program output: $("$TMP/new.records" 2>&1)"
 
@@ -222,13 +226,21 @@ for t in hello fizz lists strings vars vectorize capstone chaindef locals longna
     && ok "golf2 == seed on $t" \
     || { no "golf2 differs from seed on $t"; cmp -l "$TMP/old.$t" "$TMP/new.$t" 2>/dev/null | head -5 | sed 's/^/       /'; }
 done
+# W19: and the optimized build of each prints exactly what the -n build prints
+w19o=""
+for t in hello fizz lists strings vars vectorize capstone chaindef locals longnames frames locz fwd1 include records else step; do
+  [ -s "$TMP/opt.$t" ] || { w19o="$w19o $t(missing)"; continue; }
+  d="$TMP"
+  [ "$(cd "$d" && timeout 10 "$TMP/opt.$t" < /dev/null 2>&1)" = "$(cd "$d" && timeout 10 "$TMP/new.$t" < /dev/null 2>&1)" ] || w19o="$w19o $t"
+done
+[ -z "$w19o" ] && ok "golf2's optimized builds behave as its -n builds (W19)" || no "optimized build differs on:$w19o"
 
 # W11-3B: `golf2 -g` only adds the symbol map on fd 2, so it still emits the
 # seed's bytes (the seed ignores argv) — over the same corpus.
 w113b=""
 for t in hello fizz lists strings vars vectorize capstone chaindef locals longnames frames locz fwd1 names1k include else step; do
   case $t in hello) s=examples/v1/hello.golf;; fizz) s=examples/v1/fizzbuzz.golf;; *) s="$TMP/src.$t";; esac
-  "$TMP/golf2" -g < "$s" > "$TMP/g.$t" 2> "$TMP/g.$t.map" && cmp -s "$TMP/g.$t" "$TMP/old.$t" || w113b="$w113b $t"
+  "$TMP/golf2" -n -g < "$s" > "$TMP/g.$t" 2> "$TMP/g.$t.map" && cmp -s "$TMP/g.$t" "$TMP/old.$t" || w113b="$w113b $t"
 done
 [ -z "$w113b" ] && [ "$(grep -c '^‹sq› 0x4' "$TMP/g.include.map")" = 1 ] \
   && ok "golf2 -g == seed on every input above, and the map names the included ‹sq› (W11-3B)" || no "golf2 -g differs from seed on:$w113b"
