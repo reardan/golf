@@ -387,7 +387,8 @@ echo "W13-A: S1 adverbs, ⟦ … ⟧ blocks and bare locals — seed and golf2 a
 # long locals, a recursive ⊡ word, and a local shadowing a word.
 w13as=':s⊕;:‹q›²;5⍳²€⍕5⍳+⍀⍕4⍳s€⍕4⍳‹q›€⍕3⍳‹z›€⍕:‹z›1+;:‹mk›′⊕;3⍳‹mk› €⍕3⍳‹mk›
 €⍕′⊕3⍳\\€⍕3⍳5′-⊸€⍕5⍳⟦"*⟧€⍕3⍳⟦⟦1+⟧€⟧⍎⍕⟦7Ṅ^8Ṅ⟧⍎⊡f⇒n n"[_1^]1-f n*;5fṄ⊡‹h›⇒a⇒‹b›a a*‹b›‹b›*+3⍳⟦^⟧€⍕;3 4‹h›Ṅ:a 100;⊡g a⇒a a+;7gṄ'
-printf '%s' "$w13as" | python3 tools/codepage.py encode | cat "$TMP/pre.gb" - > "$TMP/src.w13a"
+printf '%s' "$w13as" | python3 tools/codepage.py encode > "$TMP/prog.w13a"   # W20: the pruned prelude (the whole one is near the 192 KB cap unoptimized)
+python3 tools/golfprune.py "$TMP/pre.gb" "$TMP/prog.w13a" | cat - "$TMP/prog.w13a" > "$TMP/src.w13a"
 both w13a "$TMP/src.w13a"
 w13aw='0 1 4 9 16 0 1 3 6 10 1 2 3 4 0 1 4 9 1 2 3 1 2 3 1 2 3 1 2 3 -5 -4 -3 0 1 4 9 16 1 2 3 71200 1 2 25107'
 [ "$("$TMP/new.w13a" 2>/dev/null)" = "$w13aw" ] && cmp -s "$TMP/old.w13a" "$TMP/new.w13a" \
@@ -419,7 +420,8 @@ echo "W16-A: ① ②, derived verbs and block locals — seed and golf2 agree"
 # read its locals (bare and ⇐, nested, with ^ exits, recursion), and ① ② at
 # top level, in a chain and in a block (‹_inflag›'s push patched by both).
 w16s='“31415“⊃48-⌈⍀⥮⌊⍕:‹g›+;3⍳⟦1+⍳⟧€‹g›⍀€⟦⍕⟧€_2⍳⟦_2⍳⟦_“3152“⊃48-⟧€⟧€⌈⍀€€‹flatten›⍕⊡‹q›⇒r⇒l⇒c⇐c←F≡[⋄1^]←N⍳⟦1\\≪"cl|r|$["c|\\"l|1≪\\r|1≫‹q›⋄_0]⟧€∑;6→N 63→F 0 0 0‹q›Ṅ⊡‹p›⇒a⇒b 3⍳⟦⟦⇐a+⟧⍎b*⟧€⍕⇐a 7≡[⋄99^]1;1 2‹p›Ṅ 3 7‹p›Ṅ①Ṅ⊚‹h›② ① +;‹h›Ṅ2⍳⟦②+⟧€⍕'
-printf '%s' "$w16s" | python3 tools/codepage.py encode | cat "$TMP/pre.gb" - > "$TMP/src.w16"
+printf '%s' "$w16s" | python3 tools/codepage.py encode > "$TMP/prog.w16"   # W20: the pruned prelude (the whole one is near the 192 KB cap unoptimized)
+python3 tools/golfprune.py "$TMP/pre.gb" "$TMP/prog.w16" | cat - "$TMP/prog.w16" > "$TMP/src.w16"
 both w16 "$TMP/src.w16"
 w16w='3 3 4 4 5 0 0 1 0 1 3 3 3 5 5 3 3 5 5 3 3 5 5 3 3 5 5 42 3 4 121 24 27 9910155 6 '
 [ "$(printf '10\n5\n' | "$TMP/new.w16" 2>/dev/null)" = "$w16w" ] && cmp -s "$TMP/old.w16" "$TMP/new.w16" \

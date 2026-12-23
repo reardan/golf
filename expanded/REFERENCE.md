@@ -430,6 +430,7 @@ Two-byte words: `ʘ` (`\dig`, `0xBD`) then any byte B compiles as a call to the 
 | `ʘ%` | `BD 25` | `‹_dg25›` | `‹chunk›` |  |
 | `ʘ&` | `BD 26` | `‹_dg26›` | `‹fold2›` |  |
 | `ʘ(` | `BD 28` | `‹_dg28›` | `‹balanced›` |  |
+| `ʘ*` | `BD 2A` | `‹_dg2A›` | `‹matches›` |  |
 | `ʘ/` | `BD 2F` | `‹_dg2F›` | `‹dadj›` |  |
 | `ʘ0` | `BD 30` | `‹_dg30›` | `‹argmin›` |  |
 | `ʘ1` | `BD 31` | `‹_dg31›` | `‹abs›` |  |
@@ -499,6 +500,7 @@ Two-byte words: `ʘ` (`\dig`, `0xBD`) then any byte B compiles as a call to the 
 | `ʘy` | `BD 79` | `‹_dg79›` | `‹memo›` |  |
 | `ʘz` | `BD 7A` | `‹_dg7A›` | `‹transpose›` |  |
 | `ʘ\|` | `BD 7C` | `‹_dg7C›` | `‹dwadj›` |  |
+| `ʘ~` | `BD 7E` | `‹_dg7E›` | `‹cover›` |  |
 | `ʘ⟲` | `BD AF` | `‹_dgAF›` | `‹spiral›` |  |
 <!-- END GENERATED -->
 
@@ -1658,7 +1660,7 @@ return a new tagged list and never write their input. A freed list is
 | glyph | mnemonic | stack effect | meaning |
 |---|---|---|---|
 | `⍀` | `\scan` | `l ′f -> l'` | inclusive scan. `l'[0]` is `l[0]` and `l'[i]` is `f(l'[i-1], l[i])`, so `l'` is as long as `l`, and an empty `l` gives an empty list. `f` gets `acc x`, as `⇤`'s function does, and is called `≢l - 1` times. Scan from the right is `⌽…⍀⌽` |
-| `⍁` | `\reduce` | `l ′f -> x` | fold with no seed: `l[0]` is the seed, then `x = f(x, l[i])`. It is the last element of `l ′f⍀`. An empty `l` is `GOLF: empty reduce` through `‹throw›` |
+| `⍁` | `\reduce` | `l ′f -> x` | fold with no seed: `l[0]` is the seed, then `x = f(x, l[i])`. It is the last element of `l ′f⍀`. An empty `l` is `GOLF: empty reduce` through `‹throw›`. `⧺⍁` joins in one pass (W20) |
 | `⍸` | `\eachi` | `l ′f -> l'` | map with the index: `l'[i]` is `f(l[i], i)`, counting from `0` |
 
 ```
@@ -1777,6 +1779,46 @@ faster (the 21 slow benchmarks: `bench/leetcode/README.md`, W19). `golf2 -n`
 (and `golfref.py -n`) turns the optimizer off and emits exactly the pre-W19
 bytes; that is what the bootstrap seed emits, and what `test/selfcheck.sh`
 compares it with. `tools/golfc` always optimizes.
+
+### Algorithms instead of brute force (W20)
+
+Four library words let a solution use the right algorithm without paying
+bytes for it. None changes the compiler.
+
+| word | stack effect | meaning |
+|---|---|---|
+| `‹bisect›` `ʘb` | `l xs -> is` | with a **list** `xs`, the lower bound of every `x` in `xs` (a new list as long as `xs`). While `xs` ascends it gallops forward from the last answer, so sorted needles cost O(`≢l + ≢xs`), a merge. Any other order costs O(`≢xs · log ≢l`). An int `x` works as before |
+| `⍁` with `⧺` | `l ′⧺ -> l'` | `⧺⍁` joins a list of two or more lists in one pass, O(total), instead of re-copying the prefix at every step (it was quadratic). The result is the same list, text-marked when every row is. Anything else, like an empty list or an element that is not a list, folds as before, errors included |
+| `‹matches›` `ʘ*` | `s ws -> m` | for every position `i` of `s`, and one past the end, the ascending lengths of the words of `ws` that occur in `s` at `i`, so `≢m` is `≢s + 1`. It builds a trie over the words' alphabet, then walks it once from each position, so the cost is O(`≢s` · the longest walk). Codes must be 0 to 255: a word with any other code is `GOLF: matches: code out of range`. An empty word never matches |
+| `‹cover›` `ʘ~` | `s t -> L` | for every `r`, the largest `l` such that `s[l..r]` holds every element of `t` at least as often as `t` does (a multiset). Where no window ending at `r` does, `L[r]` is `-1-≢s`, so `r - L[r]` is longer than any real window and `L[r]↓` drops everything. An empty `t` gives `r+1`. It is the two-pointer window, O(`≢s + ≢t +` the largest code). Codes must be 0 to 2^24-1 |
+
+```
+10⍳2* 7⍳3*ʘb⍕                          ->  0 2 3 5 6 8 9 
+4⍳′⍳€⧺⍁⍕                               ->  0 0 1 0 1 2 
+“abcab“⊃ “ab b abc ca“⊃ʘW ʘ*⟦⍕“|“🗲⟧€_   ->  2 3 |1 |2 |2 |1 ||
+“ADOBECODEBANC“⊃“ABC“⊃ʘ~⍕              ->  -14 -14 -14 -14 -14 0 0 0 0 0 5 5 9 
+```
+
+What they replaced in `bench/leetcode`:
+
+- `wordbreak` is a BFS over positions whose neighbours are `ʘ*`'s lengths:
+  `①②ʘWʘ*"≢0⟦&&⊇+⟧ʘ>ʘ$0≺ṭ`.
+- `minwindow` is the best `r - L[r]` over `ʘ~`.
+- `charrep` sorts positions by letter, with `‹grade›`, into one ascending
+  key list, and `ʘb` finds every window in one merge.
+- `revpairs` counts its cross pairs with one vector `ʘb` per level.
+
+The README's W20 section has the numbers. A problem whose shortest solution
+is still a brute-force search keeps a fast form beside it, in
+`bench/leetcode/golf/fast/`. The only one so far is `queens`.
+
+W20 also fixed the collector. An int that happened to be a block's address
+plus 1 to 7 mapped to the block's bit in the block-start bitmap, so
+`‹_17_find›` returned the misaligned address as the block's start. The mark
+scan then read a garbage capacity and ran off the heap. That caused the rare
+segfaults in `balloons` and `ladder`, and it hit every run of `revpairs` and
+`ladder` on some heap layouts. A misaligned pointer now takes the binary
+search like any interior pointer.
 
 ### Atoms as the function: fast paths (W13-G)
 
@@ -2288,7 +2330,7 @@ The house rules hold throughout:
 
 | word | digraph | stack effect | meaning |
 |---|---|---|---|
-| `‹bisect›` | `ʘb` | `l x -> i` | lower bound: the first `i` with `l[i] >= x`, or `≢l`. `l` must be sorted ascending |
+| `‹bisect›` | `ʘb` | `l x -> i` | lower bound: the first `i` with `l[i] >= x`, or `≢l`. `l` must be sorted ascending. With a list `xs`, every lower bound at once (W20, "Algorithms instead of brute force") |
 | `‹bisectr›` | | `l x -> i` | upper bound: the first `i` with `l[i] > x`, or `≢l` |
 | `‹bsearch›` | `ʘh` | `lo hi ′p -> v` | binary search on the answer: the first `v` in `[lo, hi)` for which `p v` is `0` (true), assuming `p` is false up to some point and true from there on; `hi` if it never holds. `p` runs about log2(hi-lo) times |
 

@@ -153,7 +153,7 @@ against the thing it describes, so none of it can go stale quietly.
 | the template blob itself | **1847** bytes |
 | the generated bootstrap seed (`self/seed.golf`) | **6292** bytes |
 | the generated v2 compiler (`self/golf2.golf`) | **24713** bytes |
-| assertions in the run2 suite | **1055** |
+| assertions in the run2 suite | **1062** |
 | assertions in the selfcheck suite | **71** |
 | assertions in the gtools differential suite | **57** |
 | the capstone, in op bytes | **46** |
@@ -614,6 +614,18 @@ the golf2 fixpoint included. In order:
   marked not preferred, and `A` lost its machine-code fast path.
   `mknative.py --golf` builds a prelude with none. Numbers:
   `bench/leetcode/README.md`, W19.
+- **W20 — algorithms, not brute force.** Five benchmark solutions used a
+  worse algorithm than Python's because the right one cost too many bytes.
+  W20 added four library words that make the right one short: a vector
+  `‹bisect›` (a merge when the needles ascend), a one-pass `⧺⍁`, `‹matches›`
+  `ʘ*` (every word of a dictionary at every position, through a trie) and
+  `‹cover›` `ʘ~` (the two-pointer multiset window). `wordbreak`, `minwindow`,
+  `charrep` and `revpairs` got both faster and shorter. `queens`' 14-byte
+  pruned search stays the shortest, and its bitmask recursion is kept beside
+  it as a fast form (`bench/leetcode/golf/fast/`). The gate checks fast forms
+  like the others, without a ceiling. W20 also fixed the collector's oldest
+  bug: a misaligned int that pointed just past a block's start was taken
+  for the start itself.
 
 ## W11 decisions
 

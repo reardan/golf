@@ -1754,7 +1754,7 @@ O H²%⋄!C ṔḌ⍎;
  5177440\fetch\fetch1﹤[5177440\fetch8\radd"5177440\store\fetch"5177456\fetch8\radd\store
  5177440\fetch8\radd"5177440\store5177448\fetch﹣1﹤[{5177440\fetch\fetch5177464\fetch\exec"5177440\fetch5177472\fetch\radd\store5177440\fetch8\radd"5177440\store5177448\fetch﹣1﹤}]_]
  5177456\fetch32767 48\shl| Y;
-:\reduce 1‹_13g_red›[^]&‹_2d_chk›\fetch"[_“empty reduce“U‹throw›]_X5177464\store‹_2d_chk›"\fetch8\rmul&\radd8\radd5177448\store8\radd"5177440\store\fetch
+:\reduce "\ref\cat﹣[‹_20_join›[^]]1‹_13g_red›[^]&‹_2d_chk›\fetch"[_“empty reduce“U‹throw›]_X5177464\store‹_2d_chk›"\fetch8\rmul&\radd8\radd5177448\store8\radd"5177440\store\fetch
  5177440\fetch8\radd"5177440\store5177448\fetch﹣1﹤[{5177440\fetch\fetch5177464\fetch\exec5177440\fetch8\radd"5177440\store5177448\fetch﹣1﹤}] Y;
 # === W12-A3 each-indexed ===
 # ⍸ (0xD3)  l ′f ⍸ -> l'   map with the index: l'[i] = f(l[i], i), i from 0.
@@ -2332,12 +2332,16 @@ O H²%⋄!C ṔḌ⍎;
 # --- binary search ---
 # ‹bisect›  l x -> i    lower bound: the first i with l[i] >= x (signed),
 #                        ≢l if none.  l sorted ascending.  O(log n).
+#            l xs -> is  W20: with a LIST xs, the lower bound of every x of
+#                        xs, a new list as long as xs.  Galloping from the
+#                        last answer while xs ascends, so a sorted xs costs
+#                        O(≢l + ≢xs) (a merge) and any xs O(≢xs · log ≢l).
 # ‹bisectr› l x -> i    upper bound: the first i with l[i] > x.
 # ‹bsearch› lo hi ′p -> v  the first v in [lo, hi) where p v is 0 (true),
 #                        assuming p is false (non-zero) then true; hi if
 #                        none.  p runs O(log(hi-lo)) times, with the caller's
 #                        stack under v.
-⊡‹bisect›⇒x‹_2d_chk›"⊙⇒h8﹢⇒b0⇒l{⇐l⇐h&&﹤==63≫1﹢⋄⇐l⇐h﹢1>⇒m⇐m8﹡⇐b﹢⊙⇐x&&﹤==63≫1﹢[⇐m1﹢⇒l⋄⇐m⇒h]}⇐l;
+⊡‹bisect›⇒x⇐x48>32767﹣[⇐x‹_20_vb›^]‹_2d_chk›"⊙⇒h8﹢⇒b0⇒l{⇐l⇐h&&﹤==63≫1﹢⋄⇐l⇐h﹢1>⇒m⇐m8﹡⇐b﹢⊙⇐x&&﹤==63≫1﹢[⇐m1﹢⇒l⋄⇐m⇒h]}⇐l;
 ⊡‹bisectr›⇒x‹_2d_chk›"⊙⇒h8﹢⇒b0⇒l{⇐l⇐h&&﹤==63≫1﹢⋄⇐l⇐h﹢1>⇒m⇐x⇐m8﹡⇐b﹢⊙&&﹤==63≫1﹢[⇐m⇒h⋄⇐m1﹢⇒l]}⇐l;
 ⊡‹bsearch›⇒f⇒h⇒l{⇐l⇐h&&﹤==63≫1﹢⋄⇐h⇐l﹣1>⇐l﹢⇒m⇐m⇐f⍎[⇐m⇒h⋄⇐m1﹢⇒l]}⇐l;
 # --- counting and sets ---
@@ -2495,6 +2499,86 @@ O H²%⋄!C ṔḌ⍎;
 :‹_dg32›‹isdigit›;
 :‹_dg33›‹union›;
 :‹_dg34›‹ispal›;
+# ===== W20 =====
+# Algorithms instead of brute force: ‹bisect›'s list case, ⍁'s one-pass ⧺,
+# ‹matches› ʘ* (a trie) and ‹cover› ʘ~ (the two-pointer window).  REFERENCE
+# "Algorithms instead of brute force (W20)".
+# W20: ‹_20_vb›  l xs -> is   ‹bisect›'s list case.  lo carries over while xs
+# ascends (every l[< lo] is below x); a smaller x starts again from 0.  From
+# lo it gallops (steps 1 2 4 …) to the first h with l[h] >= x, then
+# binary-searches [lo, h).  Signed compares (X Y &&﹤==63≫1﹢ is 0 iff X < Y).
+⊡‹_20_vb›‹_2d_chk›"⊙⇒m8﹢⇒p⇒l⇐m‹_13e_new›"⇒r8﹢⇒q⇐l‹_2d_chk›"⊙⇒n8﹢⇒b
+ ⇐m3≪⇐p﹢⇒e0⇒l1 63≪⇒w
+ {⇐p⇐e﹣1﹤⋄⇐p⊙⇒v⇐v⇐w&&﹤==63≫1﹢[0⇒l]⇐v⇒w1⇒s⇐l⇒h
+  {⇐h⇐n&&﹤==63≫1﹢[⇐h3≪⇐b﹢⊙⇐v&&﹤==63≫1﹢⋄1]⋄⇐h1﹢⇒l⇐l⇐s﹢⇒h⇐s1≪⇒s}
+  ⇐h⇐n&&﹤==63≫1﹢[⋄⇐n⇒h]
+  {⇐l⇐h&&﹤==63≫1﹢⋄⇐l⇐h﹢1>⇒c⇐c3≪⇐b﹢⊙⇐v&&﹤==63≫1﹢[⇐c1﹢⇒l⋄⇐c⇒h]}
+  ⇐l⇐q⊛⇐q8﹢⇒q⇐p8﹢⇒p}
+ ⇐r32767 48≪|;
+# W20: ‹_20_join›  l f -> l' 0 | l f 1   ⍁'s one-pass path for f = ⧺: when l
+# holds two or more lists, l' is all their cells in order (marked as text
+# when every one is), which is what the fold would build, in O(total)
+# instead of re-copying the prefix at every step.  Anything else (an empty
+# or one-element l, or an element that is not a list) gives l f 1 and the
+# fold runs as before, errors included.
+⊡‹_20_join›⇒f"‹_2d_chk›"⊙⇒n8﹢⇒b⇐n2﹤[⋄⇐f1^]0⇒t1 0﹣⇒m0⇒i
+ {⇐i⇐n﹣1﹤⋄⇐i3≪⇐b﹢⊙"48>32767﹣["‹_16_is›⇐m$⇒m‹_2d_chk›⊙⇐t﹢⇒t⋄_⇐f1^]⇡i}
+ ⇐t1﹢A⇒r⇐t⇐r⊛⇐r8﹢⇒q0⇒i
+ {⇐i⇐n﹣1﹤⋄⇐i3≪⇐b﹢⊙‹_2d_chk›⇒e⇐e8﹢⇐q⇐e⊙‹_ncp›⇐e⊙3≪⇐q﹢⇒q⇡i}
+ _⇐r32767 48≪|⇐m[⋄‹_16_tx›]0;
+# W20: ‹matches›  s ws -> m   ʘ*  m[i] is the ascending list of the lengths
+# of the words of ws (a list of lists) that occur in s starting at i, for i
+# in 0 … ≢s; so ≢m is ≢s + 1, and m[≢s] (where only an empty word could
+# start, and an empty word never matches) is empty.  Codes are 0 … 255 (text):
+# a word with any other code is `GOLF: matches: code out of range`; such a
+# code in s just ends every match through it.  A trie over the alphabet of
+# the words: O(Σ|w| · σ) cells to build, then one walk per position that
+# stops at the first letter no word continues with, so O(≢s · longest walk).
+#   ‹_20_ids›  ws -> ws c g u   c a raw 256-cell table, code -> id 1 … g (0
+#              for a code no word has); u bounds the trie's node count.
+⊡‹_20_ids›"‹_2d_chk›⇒w⇐w⊙⇒n
+ 256‹_13e_new›0‹_13e_fill›8﹢⇒c0⇒g1⇒u0⇒i
+ {⇐i⇐n﹣1﹤⋄⇐i3≪⇐w﹢8﹢⊙‹_2d_chk›⇒x⇐x⊙⇐u﹢⇒u0⇒j
+  {⇐j⇐x⊙﹣1﹤⋄⇐j3≪⇐x﹢8﹢⊙⇒y⇐y256﹤[“matches: code out of range“U‹throw›]
+   ⇐y3≪⇐c﹢⊙[⇡g⇐g⇐y3≪⇐c﹢⊛]⇡j}⇡i}
+ ⇐c⇐g⇐u;
+#   ‹_20_ins›  ws c g u -> c o t d h   the trie: t[p·o + id] is p's child (0
+#              none; the root is node 0, o = g + 1 cells a node), d[p] the
+#              length of the word that ends at p (0 none), h the longest word.
+⊡‹_20_ins›⇒u1﹢⇒o⇒c‹_2d_chk›⇒w⇐w⊙⇒n
+ ⇐u⇐o﹡‹_13e_new›0‹_13e_fill›8﹢⇒t⇐u‹_13e_new›0‹_13e_fill›8﹢⇒d
+ 1⇒k0⇒h0⇒i
+ {⇐i⇐n﹣1﹤⋄⇐i3≪⇐w﹢8﹢⊙‹_2d_chk›⇒x0⇒p0⇒j
+  {⇐j⇐x⊙﹣1﹤⋄⇐j3≪⇐x﹢8﹢⊙3≪⇐c﹢⊙⇐p⇐o﹡﹢3≪⇐t﹢⇒a⇐a⊙[⇐k⇐a⊛⇡k]⇐a⊙⇒p⇡j}
+  ⇐x⊙⇒y⇐y[⋄⇐y⇐p3≪⇐d﹢⊛]⇐h⇐y﹤[⋄⇐y⇒h]⇡i}
+ ⇐c⇐o⇐t⇐d⇐h;
+⊡‹matches›‹_20_ids›‹_20_ins›⇒h⇒d⇒t⇒o⇒c‹_2d_chk›"⊙⇒m8﹢"⇒s⇒i⇐m3≪⇐s﹢⇒e
+ ⇐m1﹢‹_13e_new›"⇒r8﹢⇒q⇐h1﹢A⇒v
+ {⇐e⇐i﹤⋄0⇒p0⇒k⇐i⇒j
+  {⇐j⇐e﹣1﹤[⇐j⊙⇒y⇐y256﹤[1⋄⇐y3≪⇐c﹢⊙⇐p⇐o﹡﹢3≪⇐t﹢⊙"⇒p1﹤]⋄1]⋄
+   ⇐p3≪⇐d﹢⊙"[_⋄⇐k3≪⇐v﹢⊛⇡k]⇐j8﹢⇒j}
+  ⇐k‹_13e_new›"⇒m⇐v&8﹢⇐k‹_ncp›32767 48≪|⇐q⊛⇐q8﹢⇒q⇐i8﹢⇒i}
+ ⇐r32767 48≪|;
+# W20: ‹cover›  s t -> L   ʘ~  for each r of s, the largest l such that
+# s[l..r] holds every element of t at least as often as t does (t is a
+# multiset), or -1-≢s when no window ending at r does (so r - L[r] is longer
+# than any real window, and `L[r]↓` drops everything).  An empty t gives
+# r+1 (the empty window).  The two-pointer window: O(≢s + ≢t + the largest
+# code); codes are 0 … 2^24-1, anything else is `GOLF: cover: code out of
+# range`.
+#   ‹_20_cmx›  p k h -> h'   the max of h and the k cells from p, checked
+⊡‹_20_cmx›⇒h⇒k⇒p{⇐k1﹤⋄⇐p⊙⇒y⇐y16777216﹤[“cover: code out of range“U‹throw›]⇐h⇐y﹤[⋄⇐y⇒h]⇐p8﹢⇒p⇣k}⇐h;
+⊡‹cover›‹_2d_chk›⇒t‹_2d_chk›⇒s⇐s⊙⇒n⇐t⊙⇒m
+ ⇐s8﹢⇐n0‹_20_cmx›⇒h⇐t8﹢⇐m⇐h‹_20_cmx›1﹢‹_13e_new›0‹_13e_fill›8﹢⇒c
+ ⇐t8﹢⇒p⇐m3≪⇐p﹢⇒e{⇐p⇐e﹣1﹤⋄⇐p⊙3≪⇐c﹢"⊙1﹢&⊛_⇐p8﹢⇒p}
+ ⇐n‹_13e_new›"⇒r8﹢⇒q⇐s8﹢"⇒b"⇒l⇒p⇐n3≪⇐p﹢⇒e⇐m⇒g
+ {⇐p⇐e﹣1﹤⋄⇐p⊙3≪⇐c﹢⇒a⇐a⊙"1﹣⇐a⊛1﹣63≫1﹢[⋄⇣g]
+  ⇐g[{⇐p⇐l﹤[⇐l⊙3≪⇐c﹢⊙63≫1﹢⋄1]⋄⇐l⊙3≪⇐c﹢"⊙1﹢&⊛_⇐l8﹢⇒l}⇐l⇐b﹣3>⋄0 1﹣⇐n﹣]
+  ⇐q⊛⇐q8﹢⇒q⇐p8﹢⇒p}
+ ⇐r32767 48≪|;
+#   ʘ* ‹matches›  ʘ~ ‹cover›
+:‹_dg2A›‹matches›;
+:‹_dg7E›‹cover›;
 # ===== W13-E =====
 # The LeetCode library: graphs, grids, union-find, DP tables, heaps, monotonic
 # stacks and combinatorics streams (REFERENCE "LeetCode library: graphs,
@@ -4224,11 +4308,19 @@ O H²%⋄!C ṔḌ⍎;
 # never itself) · 4399664 the block-start bitmap: one bit per heap cell, set
 # for each payload's first cell, so ‹_17_find› answers a pointer to a block's
 # start without the binary search.
+# W20: the bitmap answers only for an ALIGNED pointer.  A cell holding an
+# int that is a payload address plus 1 … 7 maps to the same bit, and before
+# W20 ‹_17_find› returned that misaligned address as the block's start: the
+# header read 8 bytes below it was two halves of other cells, the "capacity"
+# was garbage, and the mark scan ran off the heap (the rare segfault that
+# W18/W19 saw in balloons and ladder, and a sure one in revpairs once it
+# sorted both halves).  A misaligned pointer now takes the binary search,
+# which finds the block that holds it, like any interior pointer.
 # ‹_17_bp›: a payload address -> its word in the block-start bitmap and its bit.
 ⊡‹_17_bp›5177396@﹣3>⇒q4399664⊙⇐q6>3≪﹢1⇐q63$≪;
 ⊡‹_17_map›⇒n0⇐n3 16418 0 1﹣0 9⌁;
 :‹_17_unmap›0 11⎈_;
-⊡‹_17_find›⇒a⇐a‹_17_bp›⇒q⊙⇐q$[⋄⇐a8﹣⊙63≫[⇐a⋄0]^]0⇒l4399520⊙⇒h
+⊡‹_17_find›⇒a⇐a‹_17_bp›⇒q⊙⇐q$⇐a7$[⋄_0][⋄⇐a8﹣⊙63≫[⇐a⋄0]^]0⇒l4399520⊙⇒h
  {⇐h⇐l﹣2﹤⋄⇐l⇐h﹢1>⇒m4399512⊙⇐m3≪﹢⊙8﹣⇐a»[⇐m⇒l⋄⇐m⇒h]}
  4399512⊙⇐l3≪﹢⊙⇒s⇐s8﹣⊙⇒c
  ⇐c63≫[⇐a⇐s8﹣﹣⇐c24≪24>1﹢3≪<[0⋄⇐s]⋄0];

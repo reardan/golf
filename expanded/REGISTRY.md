@@ -959,6 +959,19 @@ W19 (the optimizer) takes no runtime cells; its compiler-only state is at
   ‹obk› ‹osk› ‹ov2› ‹oreg› ‹ox› ‹ocnt› ‹otop› ‹ofr› ‹oj› ‹oidx› ‹oa› ‹okb›
   ‹ospn› ‹ospk› ‹ospi› ‹ospd›`.
 
+### 3.10 W20 names
+
+W20 (algorithms instead of brute force) takes no runtime cells and no op
+bytes. It adds long names only:
+
+- `‹matches›` and its digraph `‹_dg2A›` (`ʘ*`, `BD 2A`); `‹cover›` and its
+  digraph `‹_dg7E›` (`ʘ~`, `BD 7E`).
+- Helpers: `‹_20_vb›` (‹bisect›'s list case), `‹_20_join›` (`⧺⍁` in one
+  pass), `‹_20_ids›` `‹_20_ins›` (‹matches›'s trie), `‹_20_cmx›` (‹cover›'s
+  code check).
+- `bench/leetcode/golf/fast/` holds a problem's fast form where its
+  shortest solution is a slower algorithm.
+
 ---
 
 ## W9 — the gap-fix waves
